@@ -2,6 +2,13 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.9.0] — 2026-11-28
+
+### Changed
+- **The site is re-checked before the right is granted (REV-235).** A paid reservation is now `PAID` while the business's site is re-checked (`GET /reservations/{id}`); the right, lead and MVP job follow as `SUCCEEDED`. `Reservation.status` gains `PAID`.
+- A business found invalid is refunded in full and its lot withdrawn: the reservation goes to `REFUNDING` and then `REFUNDED` with `refundReason: invalid_business` and the new `invalidReason` (`unreachable`, `closed`, `redesigned`, `blocked`). A re-check that could not finish refunds with `refundReason: verification_failed` and the lot returns to sale.
+- `POST /leads` and discovery import of a business whose lot has a `PAID` reservation answer `409 CONTACT_RIGHT_HELD` with `details.expiresAt` of `now + LOT_RESERVATION_MINUTES` when the reservation's own end has already passed.
+
 ## [2.8.0] — 2026-11-28
 
 ### Added

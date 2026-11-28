@@ -274,7 +274,7 @@
 | `status` | String (enum) |  |  | `DRAFT`, `OPEN`, `RESERVED`, `SOLD`, `WITHDRAWN`; по умолчанию `DRAFT`. Переходы задаёт `LOT_TRANSITIONS`: `DRAFT` → `OPEN` / `WITHDRAWN`; `OPEN` → `RESERVED` / `WITHDRAWN`; `RESERVED` → `OPEN` / `SOLD` / `WITHDRAWN`; `SOLD` и `WITHDRAWN` конечные. Каждая запись статуса идёт атомарным фильтром `status: { $in: lotStatusesInto(to) }` |
 | `releaseAt` | Date |  |  | Когда лот открыт студиям; администратор может задать в `POST /admin/lots/{id}/open`, иначе момент открытия |
 | `withdrawnAt` | Date |  |  | Когда лот снят |
-| `withdrawReason` | String (enum) |  |  | `admin` (снял администратор), `claimed_by_studio` (студия сама добавила бизнес через Add lead или импорт), `opted_out` (бизнес отказался от писем) |
+| `withdrawReason` | String (enum) |  |  | `admin` (снял администратор), `claimed_by_studio` (студия сама добавила бизнес через Add lead или импорт), `opted_out` (бизнес отказался от писем), `invalid_business` (повторная проверка сайта перед выдачей права признала бизнес недействительным, REV-235) |
 | `live` | Boolean |  |  | `true`, пока лот может меняться (`DRAFT`, `OPEN`, `RESERVED`); снимается при `SOLD` и `WITHDRAWN`. Держит частичный уникальный индекс: не больше одного живого лота на бизнес |
 | `reservation` | вложенный объект |  |  | Пока лот `RESERVED` (REV-234): `id` (→ `lotreservations`), `tenantId` (студия, которая платит), `expiresAt` (конец удержания). Снимается при любом другом переходе; из `RESERVED` лот выходит только с фильтром по `reservation.id`, поэтому закончившееся удержание не трогает лот, который уже взяла другая студия |
 | `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
@@ -305,12 +305,14 @@
 | `userId` | ObjectId → `users` | да | косв. | Пользователь, который начал покупку |
 | `amountCents` | Number | да |  | Цена лота в минимальных единицах, не меньше 0; оплата с другой суммой возвращается |
 | `currency` | String | да |  | Код валюты, верхний регистр; другая валюта оплаты тоже возвращается |
-| `status` | String (enum) |  |  | `PENDING`, `SUCCEEDED`, `EXPIRED`, `CANCELED`, `REFUNDING`, `REFUNDED`; по умолчанию `PENDING`. Переходы — `RESERVATION_TRANSITIONS`: `PENDING` → `SUCCEEDED` / `EXPIRED` / `CANCELED` / `REFUNDING`; `EXPIRED` и `CANCELED` → `REFUNDING`; `REFUNDING` → `REFUNDED`; `SUCCEEDED` и `REFUNDED` конечные. Каждая запись — сравнение-и-замена по `status` |
+| `status` | String (enum) |  |  | `PENDING`, `PAID`, `SUCCEEDED`, `EXPIRED`, `CANCELED`, `REFUNDING`, `REFUNDED`; по умолчанию `PENDING`. `PAID` (REV-235) — оплата пришла, сайт бизнеса перепроверяется, право ещё не выдано; такое удержание не истекает и само держит лот `RESERVED`. Переходы — `RESERVATION_TRANSITIONS`: `PENDING` → `PAID` / `EXPIRED` / `CANCELED` / `REFUNDING`; `PAID` → `SUCCEEDED` / `REFUNDING`; `EXPIRED` и `CANCELED` → `REFUNDING`; `REFUNDING` → `REFUNDED`; `SUCCEEDED` и `REFUNDED` конечные. Каждая запись — сравнение-и-замена по `status` |
 | `paymentIntentId` | String |  |  | Идентификатор PaymentIntent в Stripe; пишется один раз после его создания, уникален. Клиентский секрет не хранится и не логируется |
 | `expiresAt` | Date | да |  | Конец удержания |
 | `leadId` | ObjectId → `leads` |  |  | Лид студии, созданный или найденный при успешной оплате |
 | `rightId` | ObjectId → `contactrights` |  |  | Право на контакт (`source: PURCHASE`), выданное при оплате |
-| `refundReason` | String (enum) |  |  | Почему оплата возвращена, а право не выдано: `expired`, `canceled`, `lot_unavailable`, `right_refused`, `opted_out` |
+| `refundReason` | String (enum) |  |  | Почему оплата возвращена, а право не выдано: `expired`, `canceled`, `lot_unavailable`, `right_refused`, `opted_out`, `invalid_business` (повторная проверка признала бизнес недействительным), `verification_failed` (проверка не смогла завершиться: деньги не остаются без права, лот возвращается в продажу) |
+| `paidAt` | Date |  |  | Когда пришла оплата (`PENDING` → `PAID`, REV-235); по нему подмёт находит `PAID`-удержание, у которого пропала задача проверки |
+| `invalidReason` | String (enum) |  |  | Почему проверка признала бизнес недействительным: `unreachable` (сайт не отвечает до последней попытки), `closed` (404 или 410), `redesigned` (сайт уже переделан), `blocked` (хост заблокирован). Нет у `verification_failed` |
 | `mvpQueued` | Boolean |  |  | Только после покупки: поставлена ли задача генерации MVP (`false` — у лида статус, который генератор не берёт, или постановка не удалась) |
 | `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
 
@@ -323,7 +325,7 @@
 | `tenantId` | ObjectId → `organizations` | да |  | Студия, чей платёж |
 | `reservationId` | ObjectId → `lotreservations` | да |  | Удержание, к которому относится событие |
 | `lotId` | ObjectId → `lots` | да |  | Лот |
-| `type` | String (enum) | да |  | `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_CANCELED`, `REFUND_CREATED`, `REFUND_SUCCEEDED`, `REFUND_FAILED` (Stripe сообщил, что возврат не прошёл; удержание остаётся `REFUNDING`) |
+| `type` | String (enum) | да |  | `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_CANCELED`, `REFUND_CREATED`, `REFUND_SUCCEEDED`, `REFUND_FAILED` (Stripe сообщил, что возврат не прошёл; удержание остаётся `REFUNDING`), `BUSINESS_INVALID` (повторная проверка признала бизнес недействительным, REV-235; одна запись на удержание) |
 | `amountCents` | Number | да |  | Сумма события, не меньше 0 |
 | `currency` | String | да |  | Код валюты, верхний регистр |
 | `paymentIntentId` | String |  |  | PaymentIntent Stripe |
@@ -429,9 +431,10 @@ erDiagram
 | `lotreservations` | `{ lotId: 1 }` с условием `status: PENDING` | **уникальный, частичный** | Не больше одного ожидающего удержания на лот: вторая защита за сравнением-и-заменой самого лота (`OPEN` → `RESERVED`) |
 | `lotreservations` | `{ paymentIntentId: 1 }` | **уникальный, разреженный** | Вебхук находит удержание по PaymentIntent; у удержания без оплаты (ещё не создан) поля нет |
 | `lotreservations` | `{ tenantId: 1, status: 1 }` | составной | Предел `MAX_PURCHASED_RIGHTS_PER_STUDIO`: счёт ожидающих удержаний студии |
+| `lotreservations` | `{ status: 1, paidAt: 1 }` | составной | Подмёт `PAID`-удержаний, у которых пропала задача проверки `verify-purchase` (REV-235), раз в 60 с |
 | `lotreservations` | `{ status: 1, expiresAt: 1 }` | составной | Подмёт просроченных `PENDING` при старте воркера и каждые 60 с |
 | `ledgerentries` | `{ stripeEventId: 1 }` | **уникальный, разреженный** | Повторное событие Stripe не пишет вторую запись |
-| `ledgerentries` | `{ reservationId: 1, type: 1 }` | **уникальный, частичный** | Для типов `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `REFUND_CREATED`, `REFUND_SUCCEEDED`: у удержания по одной записи каждого (повтор задачи не пишет дважды) |
+| `ledgerentries` | `{ reservationId: 1, type: 1 }` | **уникальный, частичный** | Для типов `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `BUSINESS_INVALID`, `REFUND_CREATED`, `REFUND_SUCCEEDED`: у удержания по одной записи каждого (повтор задачи не пишет дважды) |
 | `ledgerentries` | `{ tenantId: 1, createdAt: -1 }`, `{ reservationId: 1, createdAt: 1 }` | составные | Журнал студии, новые первыми, и история одного удержания |
 | `interests` | `{ tenantId: 1, niche: 1, cityKey: 1 }` | **уникальный** составной | Студия не заводит один интерес дважды: повтор — E11000 → `409 INTEREST_ALREADY_EXISTS` (с `details.interestId` собственного интереса); он же обслуживает «интересы студии» (`GET /interests`) |
 | `interests` | `{ niche: 1, cityKey: 1 }` | составной | Подсчёт спроса `GET /admin/demand`: группировка по нише и городу, фильтр по нише |
@@ -458,7 +461,7 @@ erDiagram
 | --- | --- |
 | Первичный ключ | `_id` (`ObjectId`) в каждой коллекции; база создаёт уникальный индекс по нему сама |
 | Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`, `Interest.tenantId` / `createdBy`, `LotReservation.tenantId` / `lotId` / `businessId` / `auditId` / `userId` / `leadId` / `rightId`, `LedgerEntry.tenantId` / `reservationId` / `lotId`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
-| Уникальность | `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для четырёх однократных типов (REV-234), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
+| Уникальность | `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для пяти однократных типов (REV-234, REV-235), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
 | Обязательность | `required` в схемах: для `Lead` — `businessName`, `originalUrl`, `domain`; для `EmailCampaign` — `leadId`, `senderEmail`, `recipientEmail`, `subject`, `bodyHtml`, `trackingToken` (полный список — в словаре) |
 | Допустимые значения | `enum` у `niche`, `source`, `status` (в трёх коллекциях), `operatorLocale`, `siteComplexity`, `eventType`, `impact` нарушения доступности, `measurementErrors.measurement` |
 | Диапазоны | `totalScore` и все `scores.*` от 0 до 100; `scrollDepthPercent` 0–100; `dwellTimeSeconds` ≥ 0; `businessName`, `city`, `ownerName` ≤ 100 знаков, `contactPhone` ≤ 30 |

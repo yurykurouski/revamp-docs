@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.8.0
+  version: 2.9.0
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -2679,11 +2679,13 @@ paths:
         do not re-serialize it. Subscribe the endpoint to `payment_intent.succeeded`, `payment_intent.payment_failed`,
         `payment_intent.canceled`, `refund.updated` and `refund.failed`; other events are acknowledged and ignored.
 
-        `payment_intent.succeeded` grants the right in one transaction (reservation `SUCCEEDED`, lot `SOLD`, the
-        studio's lead, a `PURCHASE` contact right, a ledger entry); a replayed event changes nothing. A payment that
+        `payment_intent.succeeded` moves the reservation to `PAID` and queues a re-check of the business's site
+        (REV-235); the right is granted after that check (reservation `SUCCEEDED`, lot `SOLD`, the studio's lead, a
+        `PURCHASE` contact right), or the payment is refunded when the business is invalid. A replayed event changes
+        nothing. A payment that
         cannot be granted (expired or canceled reservation, withdrawn lot, opt-out, a different amount, a refused
         right) is refunded; `refund.updated` marks it `REFUNDED` only when Stripe reports success, and
-        `refund.failed` leaves it `REFUNDING` to be retried. When handling fails the route answers `5xx`, and Stripe
+        `refund.failed` leaves it `REFUNDING` (no automatic retry of a failed refund yet). When handling fails the route answers `5xx`, and Stripe
         retries.
       security: []
       parameters:
@@ -3811,7 +3813,8 @@ components:
     Reservation:
       type: object
       description: |
-        `IReservationView` in `@revamp/shared-types`. `PENDING` to `SUCCEEDED`, `EXPIRED` or `CANCELED`; `EXPIRED` and
+        `IReservationView` in `@revamp/shared-types`. `PENDING` to `PAID`, `EXPIRED` or `CANCELED`; `PAID` (payment
+        received, the business's site is being re-checked, no right yet) to `SUCCEEDED` or `REFUNDING`; `EXPIRED` and
         `CANCELED` to `REFUNDING` when a payment still arrives; `REFUNDING` to `REFUNDED`.
       required:
         - id
@@ -3829,6 +3832,7 @@ components:
           type: string
           enum:
             - PENDING
+            - PAID
             - SUCCEEDED
             - EXPIRED
             - CANCELED
@@ -3855,7 +3859,17 @@ components:
             - lot_unavailable
             - right_refused
             - opted_out
+            - invalid_business
+            - verification_failed
           description: Why the payment was refunded instead of granting a right
+        invalidReason:
+          type: string
+          enum:
+            - unreachable
+            - closed
+            - redesigned
+            - blocked
+          description: 'With `refundReason: invalid_business`: why the re-check judged the business invalid'
         mvpQueued:
           type: boolean
           description: 'Only when `SUCCEEDED`: whether MVP generation was queued for the bought lead'

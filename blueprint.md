@@ -992,22 +992,24 @@ interface ILotReservationDocument {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId; lotId: Types.ObjectId; businessId: Types.ObjectId; auditId: Types.ObjectId; userId: Types.ObjectId;
   amountCents: number; currency: string;
-  status: 'PENDING' | 'SUCCEEDED' | 'EXPIRED' | 'CANCELED' | 'REFUNDING' | 'REFUNDED';
+  status: 'PENDING' | 'PAID' | 'SUCCEEDED' | 'EXPIRED' | 'CANCELED' | 'REFUNDING' | 'REFUNDED';
   paymentIntentId?: string;     // Stripe, уникален; клиентский секрет не хранится
   expiresAt: Date;
   leadId?: Types.ObjectId; rightId?: Types.ObjectId;   // после оплаты
-  refundReason?: 'expired' | 'canceled' | 'lot_unavailable' | 'right_refused' | 'opted_out';
+  refundReason?: 'expired' | 'canceled' | 'lot_unavailable' | 'right_refused' | 'opted_out' | 'invalid_business' | 'verification_failed';
+  paidAt?: Date;                // REV-235: когда пришла оплата
+  invalidReason?: 'unreachable' | 'closed' | 'redesigned' | 'blocked';   // REV-235
   mvpQueued?: boolean;
 }
 interface ILedgerEntryDocument {   // только добавление
   tenantId: Types.ObjectId; reservationId: Types.ObjectId; lotId: Types.ObjectId;
-  type: 'PAYMENT_CREATED' | 'PAYMENT_SUCCEEDED' | 'PAYMENT_FAILED' | 'PAYMENT_CANCELED' | 'REFUND_CREATED' | 'REFUND_SUCCEEDED' | 'REFUND_FAILED';
+  type: 'PAYMENT_CREATED' | 'PAYMENT_SUCCEEDED' | 'PAYMENT_FAILED' | 'PAYMENT_CANCELED' | 'REFUND_CREATED' | 'REFUND_SUCCEEDED' | 'REFUND_FAILED' | 'BUSINESS_INVALID';
   amountCents: number; currency: string;
   paymentIntentId?: string; refundId?: string; stripeEventId?: string; reason?: string;
 }
 ```
 * `Lot.reservation { id, tenantId, expiresAt }` ставится вместе со статусом `RESERVED` и снимается при любом другом переходе; из `RESERVED` лот выходит только с фильтром по `reservation.id`.
-* Переходы удержания — `RESERVATION_TRANSITIONS` (`@revamp/validation`): `PENDING` → `SUCCEEDED` / `EXPIRED` / `CANCELED` / `REFUNDING`; `EXPIRED` и `CANCELED` → `REFUNDING`; `REFUNDING` → `REFUNDED`. Каждая запись — сравнение-и-замена по `status`.
+* Переходы удержания — `RESERVATION_TRANSITIONS` (`@revamp/validation`): `PENDING` → `PAID` / `EXPIRED` / `CANCELED` / `REFUNDING`; `PAID` → `SUCCEEDED` / `REFUNDING` (REV-235); `EXPIRED` и `CANCELED` → `REFUNDING`; `REFUNDING` → `REFUNDED`. `PAID` не истекает: удержание само держит лот `RESERVED`, пока идёт проверка. Добавлены поля `paidAt`, `invalidReason` (`unreachable`, `closed`, `redesigned`, `blocked`), причины возврата `invalid_business`, `verification_failed`, причина снятия лота `invalid_business` и запись журнала `BUSINESS_INVALID`. Каждая запись — сравнение-и-замена по `status`.
 * Транзакции в `packages/db/src/lot-purchase.ts`: `reserveLot` (пишет документ студии, чтобы её собственные резервирования шли по очереди; считает действующие права `PURCHASE` и ожидающие удержания против `MAX_PURCHASED_RIGHTS_PER_STUDIO`; проверяет бизнес записью, как `createLot`), `expireLotReservation`, `cancelLotReservation`, `completeLotPurchase`, `markRefunded`.
 * `completeLotPurchase` выдаёт право ровно один раз: удержание `PENDING` → `SUCCEEDED`, лот `RESERVED` → `SOLD`, лид студии (создаётся `AUDITED` с тегом `purchased` из аудита лота или берётся существующий), `grantContactRight` с `source: 'PURCHASE'` и запись `PAYMENT_SUCCEEDED` — одной транзакцией. Любая оплата, которую нельзя выдать правом (удержание истекло или отменено, лот снят, не совпали сумма или валюта, бизнес отказался, право отказано), получает возврат с причиной (`refundReason`).
 * Журнал: хуки Mongoose запрещают обновление и удаление, писатель один — `appendLedgerEntry`; статический тест проверяет вызовы. Индексы: уникальные `lotreservations.{ lotId }` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId`, частичный `ledgerentries.{ reservationId, type }` для однократных типов.
@@ -1252,7 +1254,7 @@ interface IInvitation {                      // REV-207
 | `POST` | `/reservations/:id/cancel` | Студия отказывается: лот снова `OPEN`, PaymentIntent отменяется. `200 { status: CANCELED }`; `409 RESERVATION_NOT_PENDING`; пришедшая позже оплата возвращается (`canceled`) | `ReservationIdParamsSchema` |
 | `POST` | `/payments/webhook` | **Публичный**: подпись `Stripe-Signature` — учётные данные; тело читается сырым (`express.raw`, `express.json` этот путь не трогает), потому что подпись покрывает точные байты. `200 { success: true }`; `400 INVALID_WEBHOOK_SIGNATURE`; `503 PAYMENTS_NOT_CONFIGURED`; при сбое обработки 5xx, Stripe повторяет, каждый шаг идемпотентен. Обрабатываются `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.updated`, `refund.failed` | сырое тело события Stripe |
 
-**Вебхук.** Удержание находится по PaymentIntent, метаданные должны совпасть. `payment_intent.succeeded` запускает `completeLotPurchase` одной транзакцией (удержание → `SUCCEEDED`, лот → `SOLD`, лид, право `PURCHASE`, запись `PAYMENT_SUCCEEDED`); повтор того же или другого события — без действия. Оплата, которую нельзя выдать правом, возвращается; возврат помечается `REFUNDED`, только когда Stripe сообщил об успехе (`refund.updated`), а `refund.failed` пишет `REFUND_FAILED` и оставляет `REFUNDING`.
+**Вебхук.** Удержание находится по PaymentIntent, метаданные должны совпасть. `payment_intent.succeeded` (REV-235) только переводит удержание `PENDING` → `PAID` с `paidAt` и пишет `PAYMENT_SUCCEEDED` (лот остаётся `RESERVED`), затем ставит задачу `verify-purchase`; ничего не выдаётся. Право выдаёт задача после повторной проверки сайта: `completeLotPurchase` одной транзакцией (`PAID` → `SUCCEEDED`, лот → `SOLD`, лид, право `PURCHASE`). Бизнес, признанный недействительным, получает возврат: `PAID` → `REFUNDING` с `invalidReason`, лот `WITHDRAWN` (`invalid_business`), запись `BUSINESS_INVALID`, возврат с ключом `refund-<reservationId>`. Повтор того же или другого события — без действия. Оплата, которую нельзя выдать правом, возвращается; возврат помечается `REFUNDED`, только когда Stripe сообщил об успехе (`refund.updated`), а `refund.failed` пишет `REFUND_FAILED` и оставляет `REFUNDING` (автоматического повтора такого возврата пока нет, REV-241).
 
 **Покупка (последовательность).**
 
@@ -1278,10 +1280,25 @@ sequenceDiagram
     UI->>S: Оплата картой (данные карты идут только в Stripe)
     alt Оплата прошла
         S->>API: POST /payments/webhook payment_intent.succeeded (подпись на сыром теле)
-        API->>DB: Одна транзакция: PENDING → SUCCEEDED, лот → SOLD, лид AUDITED, право PURCHASE, PAYMENT_SUCCEEDED
-        API->>M: Задача генерации MVP (только для лида в AUDITED, mvpQueued)
+        API->>DB: Транзакция: PENDING → PAID (paidAt), PAYMENT_SUCCEEDED; лот остаётся RESERVED
+        API->>Q: Задача verify-purchase (jobId verify-<id>, 4 попытки)
         UI->>API: GET /reservations/:id (поллинг)
-        API-->>UI: SUCCEEDED, leadId
+        API-->>UI: PAID (оплата получена, сайт проверяется)
+        Q->>W: verify-purchase: одна детерминированная загрузка главной страницы
+        alt Сайт действителен
+            W->>DB: Одна транзакция: PAID → SUCCEEDED, лот → SOLD, лид AUDITED, право PURCHASE
+            W->>M: Задача генерации MVP (только для лида в AUDITED, mvpQueued)
+            UI->>API: GET /reservations/:id
+            API-->>UI: SUCCEEDED, leadId
+        else Бизнес недействителен (closed, blocked, unreachable, redesigned)
+            W->>DB: PAID → REFUNDING (invalidReason), лот → WITHDRAWN (invalid_business), BUSINESS_INVALID
+            W->>S: Возврат (ключ refund-<reservationId>)
+            S->>API: refund.updated succeeded
+            API->>DB: REFUNDING → REFUNDED, запись REFUND_SUCCEEDED
+        else Сбой проверки на последней попытке
+            W->>DB: PAID → REFUNDING (verification_failed), лот → OPEN
+            W->>S: Возврат
+        end
     else Время вышло или отмена
         Q->>W: Задача истечения (и подмёт каждые 60 с)
         W->>DB: Транзакция: PENDING → EXPIRED, лот → OPEN
@@ -1292,7 +1309,7 @@ sequenceDiagram
         API->>S: Возврат (refund)
         S->>API: refund.updated succeeded
         API->>DB: REFUNDING → REFUNDED, запись REFUND_SUCCEEDED
-        Note over API,S: refund.failed пишет REFUND_FAILED, удержание остаётся REFUNDING, возврат повторится
+        Note over API,S: refund.failed пишет REFUND_FAILED, удержание остаётся REFUNDING; автоматического повтора пока нет (REV-241)
     end
 ```
 
@@ -1393,7 +1410,8 @@ graph LR
 8. **`lot-reservation-queue` Worker (REV-234):**
    * Данные `{ reservationId, tenantId }`; воркер отказывает задаче с чужим `tenantId` (`UnrecoverableError`, ничего не пишется). Одна задержанная задача на удержание, `jobId` = `reservation-expiry-<id>`, ставит её API на время удержания (10 минут).
    * Задача истечения: `expireLotReservation` (`PENDING` → `EXPIRED` и лот `RESERVED` → `OPEN` одной транзакцией), затем отмена PaymentIntent, только если это выполнение истекло удержание. Повтор или задача после оплаты ничего не пишет и не отменяет; уже оплаченный PaymentIntent остаётся вебхуку, который его вернёт. Без ключей Stripe удержание всё равно истекает, воркер лишь пишет в лог, что платёж не отменён.
-   * Подмёт: `upsertJobScheduler` с постоянным id `lot-reservation-sweep` создаёт одну повторяющуюся задачу `sweep` каждые 60 с, она истекает просроченные `PENDING` теми же функциями (без студии), поэтому удержание, потерянное при сбое постановки или трёх неудачных попытках, истекает не позже чем через минуту. Перед добавлением задачи с тем же id старая неудачная или завершённая удаляется (BullMQ игнорирует добавление с существующим id). Подмёт идёт и при старте воркера: просроченные удержания истекают, остальным ставится истечение заново.
+   * Повторная проверка сайта (REV-235, задача `verify-purchase` на той же очереди): `jobId` = `verify-<reservationId>`, 4 попытки, экспоненциальная задержка от 60 с (около 1, 2 и 4 минут между попытками); ставит её вебхук (`payment_intent.succeeded`) или подмёт. Воркер проверяет `tenantId`, не `PAID`-удержание не меняет (идемпотентно), затем один раз загружает главную страницу и читает признаки возраста из HTML (без браузера и без модели). Действителен → выдача права (`completeLotPurchase` из `PAID`); недействителен → `markReservationInvalid` и возврат; сбой самой проверки на последней попытке → возврат `verification_failed` и лот снова `OPEN`.
+   * Подмёт: `upsertJobScheduler` с постоянным id `lot-reservation-sweep` создаёт одну повторяющуюся задачу `sweep` каждые 60 с, она истекает просроченные `PENDING` теми же функциями (без студии), поэтому удержание, потерянное при сбое постановки или трёх неудачных попытках, истекает не позже чем через минуту. Перед добавлением задачи с тем же id старая неудачная или завершённая удаляется (BullMQ игнорирует добавление с существующим id). Подмёт идёт и при старте воркера: просроченные удержания истекают, остальным ставится истечение заново. Каждые 60 с работают три подмёта, у каждого свой `try/catch`, поэтому сбой одного не останавливает остальные: (а) просроченные `PENDING` истекают, (б) `PAID`-удержания, у которых пропала задача `verify-purchase`, ставятся в очередь заново (считаются только реально добавленные задачи), (в) `REFUNDING`-удержания без записи `REFUND_CREATED` получают возврат повторно (возврат, уже принятый Stripe, только записывается).
 
 ---
 
