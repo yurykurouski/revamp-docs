@@ -971,6 +971,21 @@ interface ILot {
 * `createLot` проверяет допустимость записью в бизнес в той же транзакции, что и вставка: бизнес не отказался, нет действующего права и охлаждения, город задан. Одновременная выдача права (`grantContactRight`) тоже пишет бизнес, поэтому лот не появляется на бизнесе, который студия только что взяла.
 * Add lead и импорт студии на бизнес с лотом `DRAFT` или `OPEN` выигрывают: право выдаётся, лот становится `WITHDRAWN` (`claimed_by_studio`) в той же транзакции, ответ о лоте не говорит (`withdrawLots`). Лот `RESERVED` не трогается (REV-234). Отказ бизнеса от писем (`recordBusinessOptOut`) снимает все живые лоты (`DRAFT`, `OPEN`, `RESERVED`) с причиной `opted_out`; снятый `RESERVED` лот должен вернуть деньги покупателю (REV-234).
 
+#### 6c. `interests` — интересы студий (REV-236, эпик E3)
+```typescript
+interface IInterestDocument {
+  _id: Types.ObjectId;
+  tenantId: Types.ObjectId;   // студия-владелец
+  niche: NicheType;
+  city: string;               // как ввела студия, 1–100 знаков
+  cityKey: string;            // normalizeCityKey(city)
+  createdBy: Types.ObjectId;  // ref User
+}
+```
+* Интерес личный для студии, не даёт ни права, ни приоритета, ни зарезервированного лота и ничего не определяет (статический тест изоляции). Доступ из API только через `req.tenant` (`scopeFor().interests`); единственное чтение поверх студий — `listInterestDemand` в `apps/api/src/data/`, оно возвращает счёт студий и ничего больше.
+* `cityKey` — `normalizeCityKey` (`@revamp/validation`): NFC, без символов `\p{Cf}`, `trim`, пробелы сжаты, `toLocaleLowerCase('en')`. Полного приведения регистра нет (`İstanbul`, `Straße` сохраняют форму); город только из невидимых символов отклоняется.
+* Индексы: уникальный `{ tenantId, niche, cityKey }` и `{ niche, cityKey }`. На студию не больше `MAX_INTERESTS_PER_STUDIO` (50); при гонке предел мягкий.
+
 #### 7. `organizations`, `users`, `memberships` (REV-206)
 ```typescript
 interface IOrganization { _id: Types.ObjectId; name: string;              // ≤ 100 знаков
@@ -1073,6 +1088,9 @@ interface IInvitation {                      // REV-207
 | `409` | `NO_COMPLETED_PLATFORM_AUDIT` | `POST /admin/lots`: у бизнеса нет завершённого аудита (REV-232) |
 | `429` | `RATE_LIMITED` | `GET /lots`: студия превысила лимит запросов, `details.retryAfterSeconds`, заголовок `Retry-After` (REV-233) |
 | `503` | `LISTINGS_UNAVAILABLE` | `GET /lots`: хранилище лимита (Redis) недоступно или не ответило за 500 мс; запрос отклоняется, а не пропускается (REV-233) |
+| `404` | `INTEREST_NOT_FOUND` | `DELETE /interests/:id`: интереса нет или он другой студии (REV-236) |
+| `409` | `INTEREST_ALREADY_EXISTS` | `POST /interests`: у студии уже есть такая пара ниша и город, `details.interestId` — её собственный интерес (REV-236) |
+| `409` | `INTEREST_LIMIT_REACHED` | `POST /interests`: у студии уже 50 интересов (REV-236) |
 | `404` | `OUTBOX_NOT_FOUND` | `GET /outreach/:id/outbox`: для лида не записано ни одного письма (REV-221) |
 | `504` | `EMAIL_TEST_TIMEOUT` | `POST /outreach/:id/test`: воркеры не ответили за 30 с |
 | `502` | `EMAIL_SEND_FAILED` | `POST /outreach/:id/test`: воркер не смог собрать тестовое письмо |
@@ -1179,6 +1197,16 @@ interface IInvitation {                      // REV-207
 | `GET` | `/lots` | Открытые лоты с `releaseAt <= now`, новые первыми (`releaseAt` убыв., затем `_id`): `200 { items: MaskedLot[], total, page, limit }`. `MaskedLot` = `{ id, niche, city, band, priceCents, currency, releaseAt (до минуты), signals: [{ signal, level: low \| medium \| high }] }`, разобран строгой `MaskedLotSchema` (лишнее поле — `500`, элемент не уходит). Группа (`niche`, `city`, `band`) с числом лотов меньше `LOT_LISTING_MIN_GROUP` (3) скрыта. Лимит на студию в Redis (фиксированное окно, `LOT_LISTING_RATE_LIMIT` 30 за `LOT_LISTING_RATE_WINDOW_SECONDS` 60): заголовки `RateLimit-Limit`, `RateLimit-Remaining`; `429 RATE_LIMITED` (`details.retryAfterSeconds`, `Retry-After`); при сбое Redis `503 LISTINGS_UNAVAILABLE` | `LotListingQuerySchema`: `niche?`, `city?` (без учёта регистра), `band?`, `page` (≥ 1), `limit` (1–50, по умолчанию 20) |
 
 Порядок middleware: проверка query, затем лимит, затем обработчик, поэтому `400` бюджет не тратит. Цена лота округляется до `LOT_PRICE_STEP_CENTS` (500 по умолчанию, REV-233), `need`, сигналы и полоса не меняются. Индекс `lots.{ status, releaseAt: -1 }` обслуживает выборку.
+
+### 5.8. Интересы студий и спрос (`/interests`, `/admin/demand`)
+Интересы (REV-236) читают все участники студии, создают и удаляют `owner` и `operator` (`requireWriter`). Спрос видит только администратор платформы.
+
+| Метод | Эндпоинт | Описание | Body / Параметры |
+|---|---|---|---|
+| `GET` | `/interests` | Интересы своей студии, новые первыми, не больше 50: `200 { data: [{ id, niche, city, createdAt }] }` | — |
+| `POST` | `/interests` | Добавить интерес: `201` с `{ id, niche, city, createdAt }`. `409 INTEREST_ALREADY_EXISTS` (`details.interestId` — собственный), `409 INTEREST_LIMIT_REACHED` (50; при гонке предел мягкий), `403` у `viewer` | `CreateInterestSchema` (строгая): `{ niche, city }`; город из одних невидимых символов — `400` |
+| `DELETE` | `/interests/:id` | Удалить свой интерес: `200 { success: true }`; `404 INTEREST_NOT_FOUND` (нет или чужой), `400` на неверный id | — |
+| `GET` | `/admin/demand` | **Только администратор платформы.** Спрос: `200 { data: [{ niche, city, studios }] }`, где `studios` — число разных студий; `city` — самое раннее написание (текст одной студии, видно только администраторам); без id; порядок: `studios` убыв., `niche`, `city` | `InterestDemandQuerySchema`: `niche?`, `minStudios` (1–1000, по умолчанию 1) |
 
 ---
 

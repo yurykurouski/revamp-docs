@@ -546,3 +546,55 @@ LotListingQuery:
       type: integer
       minimum: 1
       maximum: 50
+CreateInterest:
+  type: object
+  properties:
+    niche:
+      type: string
+      enum:
+        - dental
+        - auto
+        - legal
+        - beauty
+        - construction
+        - medical
+        - restaurant
+        - fitness
+        - real_estate
+        - other
+    city:
+      type: string
+      minLength: 1
+      maxLength: 100
+  required:
+    - niche
+    - city
+  additionalProperties: false
+InterestIdParams:
+  type: object
+  properties:
+    id:
+      type: string
+      pattern: ^[a-f\d]{24}$
+  required:
+    - id
+InterestDemandQuery:
+  type: object
+  properties:
+    niche:
+      type: string
+      enum:
+        - dental
+        - auto
+        - legal
+        - beauty
+        - construction
+        - medical
+        - restaurant
+        - fitness
+        - real_estate
+        - other
+    minStudios:
+      type: integer
+      minimum: 1
+      maximum: 1000

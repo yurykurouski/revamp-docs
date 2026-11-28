@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.6.0
+  version: 2.7.0
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -56,6 +56,8 @@ tags:
     description: Finding local businesses on OpenStreetMap or Google Places
   - name: Tracking
     description: Public endpoints called by email clients and by the published prototype pages
+  - name: Interests
+    description: A studio's private interests in a niche and a city (REV-236)
   - name: Lots
     description: Masked listing of open lots for every studio member (REV-233)
   - name: Admin
@@ -1629,6 +1631,117 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /interests:
+    get:
+      tags: [Interests]
+      operationId: listInterests
+      summary: The studio's interests
+      description: Every studio member, viewers included. The studio's own interests, newest first, at most 50.
+      responses:
+        '200':
+          description: The interests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Interest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [Interests]
+      operationId: createInterest
+      summary: Add an interest in a niche and a city
+      description: |
+        Owner and operator. An interest is private to the studio and gives no contact right, priority or reserved
+        lot (REV-236). A repeat is found by the normalized city (NFC, invisible characters dropped, trimmed,
+        spaces collapsed, lower-cased in English), so `Vilnius` and ` vilnius ` are the same city. A city of only
+        invisible characters answers `400`. A studio keeps at most 50 interests; under concurrent requests the cap
+        is soft.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../schemas/requests.yaml#/CreateInterest' }
+            example: { niche: dental, city: Vilnius }
+      responses:
+        '201':
+          description: The new interest
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/Interest' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`INTEREST_ALREADY_EXISTS` (`details.interestId` is the studio''s own interest) or `INTEREST_LIMIT_REACHED` (50)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: INTEREST_ALREADY_EXISTS, message: You already have this interest, details: { interestId: 6740a1f09d4e5a0012ab35d0 } }
+
+  /interests/{id}:
+    delete:
+      tags: [Interests]
+      operationId: deleteInterest
+      summary: Remove an interest
+      description: Owner and operator. An interest of another studio answers the same `404` as a missing one.
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdPath'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/InvalidId' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: '`INTEREST_NOT_FOUND`: no such interest in the studio'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /admin/demand:
+    get:
+      tags: [Admin]
+      operationId: getInterestDemand
+      summary: Demand per niche and city
+      description: |
+        Platform administrators only. Counts distinct studios per niche and city. `city` is the oldest spelling
+        stored, which is one studio's own text, so it is shown to administrators only. No studio, user or interest
+        id is returned. Sorted by `studios` descending, then `niche`, then `city`.
+      parameters:
+        - name: niche
+          in: query
+          schema: { $ref: '#/components/schemas/Niche' }
+        - name: minStudios
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+      responses:
+        '200':
+          description: The demand rows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/InterestDemand' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /track/open/{token}.gif:
     get:
       tags: [Tracking]
@@ -2009,6 +2122,9 @@ components:
         - NO_COMPLETED_PLATFORM_AUDIT
         - RATE_LIMITED
         - LISTINGS_UNAVAILABLE
+        - INTEREST_NOT_FOUND
+        - INTEREST_ALREADY_EXISTS
+        - INTEREST_LIMIT_REACHED
     ErrorResponse:
       type: object
       required: [success, error]
@@ -2261,6 +2377,23 @@ components:
         live: { type: boolean, description: 'True while the lot is `DRAFT`, `OPEN` or `RESERVED`; absent after `SOLD` or `WITHDRAWN`' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    Interest:
+      type: object
+      description: '`IInterest` in `@revamp/shared-types`. A studio''s private interest in a niche and a city.'
+      required: [id, niche, city, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/ObjectId' }
+        niche: { $ref: '#/components/schemas/Niche' }
+        city: { type: string, minLength: 1, maxLength: 100, description: The spelling the studio typed }
+        createdAt: { type: string, format: date-time }
+    InterestDemand:
+      type: object
+      description: '`IInterestDemand`. Studios interested in a niche and a city, each counted once; names none.'
+      required: [niche, city, studios]
+      properties:
+        niche: { $ref: '#/components/schemas/Niche' }
+        city: { type: string, description: The oldest spelling stored (one studio's text) }
+        studios: { type: integer, minimum: 1 }
     MaskedLot:
       type: object
       description: '`IMaskedLot` in `@revamp/shared-types`. The only shape of a listed lot (strict `MaskedLotSchema`): no business, audit, name, domain, contact or exact measurement.'

@@ -2,6 +2,13 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.7.0] — 2026-11-28
+
+### Added
+- **Studio interests (REV-236).** `GET /interests` (every member, newest first, at most 50), `POST /interests` (owner and operator; `{ niche, city }`) and `DELETE /interests/{id}`. An interest is private to the studio and gives no right, priority or reserved lot. Repeats are found by a normalized city; `409 INTEREST_ALREADY_EXISTS` carries `details.interestId`, `409 INTEREST_LIMIT_REACHED` at 50.
+- `GET /admin/demand` (platform administrators): distinct studios per niche and city (`niche`, `minStudios` filters), with no ids.
+- Error codes `INTEREST_NOT_FOUND`, `INTEREST_ALREADY_EXISTS`, `INTEREST_LIMIT_REACHED`. Schemas `Interest`, `InterestDemand`.
+
 ## [2.6.0] — 2026-11-28
 
 ### Added

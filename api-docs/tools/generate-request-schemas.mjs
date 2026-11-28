@@ -28,6 +28,7 @@ const NAMES = [
   'TestEmailOutreachSchema', 'StartDiscoverySchema', 'ImportDiscoverySchema', 'ReverseGeocodeQuerySchema',
   'MvpTrackEventSchema', 'StudioSenderSchema', 'CreatePlatformAuditSchema', 'CreateLotSchema', 'OpenLotSchema',
   'AdminLotsQuerySchema', 'LotListingQuerySchema',
+  'CreateInterestSchema', 'InterestIdParamsSchema', 'InterestDemandQuerySchema',
 ];
 
 const dropOpenObjects = (node) => {

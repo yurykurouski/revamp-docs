@@ -39,7 +39,7 @@
 
 ## 3. Модель данных
 
-База `revamp` содержит тринадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
+База `revamp` содержит четырнадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
 
 | Коллекция (Mongo) | Модель | Что хранит | Почему отдельная коллекция |
 | --- | --- | --- | --- |
@@ -52,6 +52,7 @@
 | `contactrights` | `ContactRight` | Право студии связаться с бизнесом на срок, с периодом охлаждения после (REV-224) | Общий реестр всех студий; история прав не теряется, а действующее держит бизнес (`businesses.contactHold`) |
 | `suppressedaddresses` | `SuppressedAddress` | SHA-256 адресов, отказавшихся от писем (REV-224) | Блок-лист для всех студий без открытых адресов |
 | `lots` | `Lot` | Лот: цена и полоса аудита одного бизнеса, который платформа предлагает студиям (REV-232) | Принадлежит платформе, а не студии; свой жизненный цикл `DRAFT` → `OPEN` → `RESERVED` → `SOLD` / `WITHDRAWN`; не больше одного живого лота на бизнес |
+| `interests` | `Interest` | Личный интерес студии к нише и городу (REV-236) | Принадлежит студии (`tenantId`); не даёт ни права, ни приоритета, ни лота, а платформа видит только счёт студий |
 | `organizations` | `Organization` | Студия (арендатор) | Корень аккаунтов (REV-206) |
 | `users` | `User` | Пользователь: e-mail, хэш пароля | Один аккаунт на e-mail на всю платформу, студий может быть несколько |
 | `memberships` | `Membership` | Членство пользователя в студии с ролью | Связь «многие ко многим» между `users` и `organizations` |
@@ -60,6 +61,7 @@
 **Связи** (все — по ссылке на `_id`, без проверки внешнего ключа на стороне базы):
 
 - `Lead` 1 — N `Audit` (`Audit.leadId`): повторный аудит добавляет новый документ. У платформенного аудита (REV-232) `leadId` нет: его держит только `Audit.businessId`.
+- `Organization` 1 — N `Interest` (`Interest.tenantId`, не больше 50 на студию); `Interest.createdBy` указывает на пользователя, добавившего интерес.
 - `Business` 1 — N `Lot` (`Lot.businessId`, живой лот не больше одного); `Lot.auditId` указывает на `COMPLETED`-аудит, по которому назначена цена.
 - `Lead` 1 — 0..1 `MvpProject` (`MvpProject.leadId`, уникальный индекс, REV-201); `MvpProject.auditId` указывает на аудит, по которому он создан.
 - `Lead` 1 — 0..1 `EmailCampaign` (`EmailCampaign.leadId`, уникальный индекс, REV-201); необязательные `auditId` и `mvpProjectId`.
@@ -272,6 +274,19 @@
 | `live` | Boolean |  |  | `true`, пока лот может меняться (`DRAFT`, `OPEN`, `RESERVED`); снимается при `SOLD` и `WITHDRAWN`. Держит частичный уникальный индекс: не больше одного живого лота на бизнес |
 | `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
 
+### 4.16. `interests` — интерес студии (REV-236)
+
+Личный список студии: «меня интересует эта ниша в этом городе». Интерес ничего не даёт (ни права на контакт, ни приоритета, ни зарезервированного лота) и ни на что не влияет; платформа читает из него только число студий на пару ниша и город (`GET /admin/demand`).
+
+| Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
+| --- | --- | --- | --- | --- |
+| `tenantId` | ObjectId → `organizations` | да |  | Студия, которой принадлежит интерес; доступ только через `scopeFor()` |
+| `niche` | String (enum) | да |  | Те же значения, что у `businesses.niche` |
+| `city` | String | да |  | Город так, как его ввела студия (после `trim`), 1–100 знаков |
+| `cityKey` | String | да |  | `normalizeCityKey(city)`: NFC, без невидимых символов (`\p{Cf}`), `trim`, пробелы сжаты, нижний регистр `en`. Полного приведения регистра нет: `İstanbul`, `Straße` сохраняют форму. Город только из невидимых символов отклоняется до записи. По нему строятся уникальный индекс и подсчёт спроса |
+| `createdBy` | ObjectId → `users` | да | косв. | Пользователь, добавивший интерес; наружу не отдаётся |
+| `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
+
 ### 4.8. `organizations` — студия
 
 | Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
@@ -317,6 +332,7 @@ erDiagram
     Business ||--o{ Audit : "businessId"
     Business ||--o{ Lot : "businessId (живой лот один)"
     Audit ||--o{ Lot : "auditId"
+    Organization ||--o{ Interest : "tenantId (unique с niche, cityKey)"
     Organization ||--o{ Lead : "tenantId"
     Lead ||--o| MvpProject : "leadId (unique)"
     Lead ||--o| EmailCampaign : "leadId (unique)"
@@ -362,6 +378,8 @@ erDiagram
 | `lots` | `{ businessId: 1 }` с условием `live: true` | **уникальный, частичный** | У бизнеса не больше одного живого лота (`DRAFT`, `OPEN`, `RESERVED`); второй `POST /admin/lots` — `409 LOT_ALREADY_LIVE`, в том числе при гонке. Поле `live` снимается у `SOLD` и `WITHDRAWN`, поэтому снятый лот не мешает новому |
 | `lots` | `{ status: 1, niche: 1, city: 1, band: 1 }` | составной | Список `GET /admin/lots` по статусу и будущая витрина студий по нише, городу и полосе (REV-233) |
 | `lots` | `{ auditId: 1 }` | однополевой | Лоты аудита |
+| `interests` | `{ tenantId: 1, niche: 1, cityKey: 1 }` | **уникальный** составной | Студия не заводит один интерес дважды: повтор — E11000 → `409 INTEREST_ALREADY_EXISTS` (с `details.interestId` собственного интереса); он же обслуживает «интересы студии» (`GET /interests`) |
+| `interests` | `{ niche: 1, cityKey: 1 }` | составной | Подсчёт спроса `GET /admin/demand`: группировка по нише и городу, фильтр по нише |
 | `lots` | `{ status: 1, releaseAt: -1 }` | составной | `GET /lots` (REV-233): открытые лоты с `releaseAt <= now`, новые первыми, без просмотра всей коллекции |
 | `emailcampaigns` | `{ trackingToken: 1 }` | **уникальный** | Горячий путь: каждое открытие письма, клик и отписка ищут кампанию по токену (`/track/…`, публичные адреса). Уникальность не даёт двум письмам один токен |
 
@@ -384,8 +402,8 @@ erDiagram
 | Вид | Что и где |
 | --- | --- |
 | Первичный ключ | `_id` (`ObjectId`) в каждой коллекции; база создаёт уникальный индекс по нему сама |
-| Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
-| Уникальность | `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
+| Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`, `Interest.tenantId` / `createdBy`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
+| Уникальность | `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
 | Обязательность | `required` в схемах: для `Lead` — `businessName`, `originalUrl`, `domain`; для `EmailCampaign` — `leadId`, `senderEmail`, `recipientEmail`, `subject`, `bodyHtml`, `trackingToken` (полный список — в словаре) |
 | Допустимые значения | `enum` у `niche`, `source`, `status` (в трёх коллекциях), `operatorLocale`, `siteComplexity`, `eventType`, `impact` нарушения доступности, `measurementErrors.measurement` |
 | Диапазоны | `totalScore` и все `scores.*` от 0 до 100; `scrollDepthPercent` 0–100; `dwellTimeSeconds` ≥ 0; `businessName`, `city`, `ownerName` ≤ 100 знаков, `contactPhone` ≤ 30 |
@@ -481,6 +499,7 @@ erDiagram
 | Пароль MongoDB в адресе подключения | логи API, воркеров, скриптов | **Маскирован.** `redactMongoUri` заменяет пароль на `***`; логировать адрес напрямую нельзя по правилам проекта |
 | Геолокация оператора | `GET /discovery/reverse-geocode` | **Минимизированы.** Ответ ограничен уровнем города, улица оператора не возвращается и не хранится |
 | Контакты бизнеса: `contactEmail`, `contactPhone`, `phoneE164`, `ownerName`, `recipientEmail`, `extractedContacts` | `leads`, `emailcampaigns`, `audits` | **Не маскированы.** Берутся из публичных источников (сайт бизнеса, карты), читаются приложением и оператором; доступ ограничен ролями и паролем на базу |
+| Интерес студии (REV-236) | `interests` | **Личные данные студии, не бизнеса.** Платформа видит только счёт студий по нише и городу; идентификаторы студии, пользователя и интереса в ответ `GET /admin/demand` не входят. Город в ответе — самое раннее написание одной студии, видно только администраторам платформы. `createdBy` (id пользователя) наружу не отдаётся |
 | `userAgent` | `analyticsevents` | **Не маскирован**, хранится как пришёл |
 | Контакты в сгенерированной демо-странице | `MvpProject.page` | Модель пишет только плейсхолдеры (`{{phone}}`, `{{email}}`, `{{address}}`), реальные контакты подставляет код из проверенных данных, и модель никогда их не видит |
 

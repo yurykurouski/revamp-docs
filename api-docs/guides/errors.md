@@ -133,6 +133,14 @@ Two routes answer differently on purpose: `GET /health` returns its status repor
 | `RATE_LIMITED` | 429 | `GET /lots`: the studio used its requests for the window; wait `details.retryAfterSeconds` (also `Retry-After`) |
 | `LISTINGS_UNAVAILABLE` | 503 | `GET /lots`: the limit store did not answer; retry shortly. The request is refused, not let through |
 
+### Studio interests (REV-236)
+
+| Code | HTTP | When |
+| --- | --- | --- |
+| `INTEREST_NOT_FOUND` | 404 | `DELETE /interests/{id}`: no such interest in the studio (another studio's answers the same) |
+| `INTEREST_ALREADY_EXISTS` | 409 | `POST /interests`: the studio already has this niche and city; `details.interestId` is its own interest |
+| `INTEREST_LIMIT_REACHED` | 409 | `POST /interests`: the studio already keeps 50 interests |
+
 ### Platform administration (REV-232)
 
 Every `/admin/*` route answers `403 FORBIDDEN` to a user who is not a platform administrator.
