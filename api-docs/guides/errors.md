@@ -133,6 +133,18 @@ Two routes answer differently on purpose: `GET /health` returns its status repor
 | `RATE_LIMITED` | 429 | `GET /lots`: the studio used its requests for the window; wait `details.retryAfterSeconds` (also `Retry-After`) |
 | `LISTINGS_UNAVAILABLE` | 503 | `GET /lots`: the limit store did not answer; retry shortly. The request is refused, not let through |
 
+### Buying a lot (REV-234)
+
+| Code | HTTP | When |
+| --- | --- | --- |
+| `LOT_NOT_AVAILABLE` | 409 | `POST /lots/{id}/reserve`: the lot is missing, not released, reserved, sold or withdrawn, or its business cannot be bought; one answer for every reason |
+| `RIGHTS_LIMIT_REACHED` | 409 | `POST /lots/{id}/reserve`: the studio already holds 10 purchased rights and pending reservations |
+| `RESERVATION_NOT_FOUND` | 404 | No such reservation in the studio (another studio's answers the same) |
+| `RESERVATION_NOT_PENDING` | 409 | `POST /reservations/{id}/cancel`: the reservation already ended or was paid |
+| `PAYMENT_PROVIDER_ERROR` | 502 | Stripe could not start the payment or return its secret; a failed start cancels the reservation, so retry |
+| `PAYMENTS_NOT_CONFIGURED` | 503 | The server has no Stripe keys (also for the webhook); there is no stand-in payment |
+| `INVALID_WEBHOOK_SIGNATURE` | 400 | `POST /payments/webhook`: the `Stripe-Signature` is missing or does not match the raw body |
+
 ### Studio interests (REV-236)
 
 | Code | HTTP | When |

@@ -28,6 +28,7 @@ These need no token. Each is public for a stated reason, and the list is enforce
 | `POST /auth/register`, `POST /auth/login` | They issue the token |
 | `GET /invitations/{token}`, `POST /invitations/{token}/join` | The invitation token in the link is the secret |
 | `/track/*` | Called by email clients and by the published prototype pages, which have no session |
+| `POST /payments/webhook` | Stripe calls it; the `Stripe-Signature` header over the raw body is the credential (REV-234) |
 | `GET /mvp/preview/{slug}` | Loaded in an `<iframe>`, which cannot send a header; the random slug is the secret |
 
 ## Roles

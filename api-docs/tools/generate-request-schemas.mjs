@@ -29,6 +29,7 @@ const NAMES = [
   'MvpTrackEventSchema', 'StudioSenderSchema', 'CreatePlatformAuditSchema', 'CreateLotSchema', 'OpenLotSchema',
   'AdminLotsQuerySchema', 'LotListingQuerySchema',
   'CreateInterestSchema', 'InterestIdParamsSchema', 'InterestDemandQuerySchema',
+  'LotIdParamsSchema', 'ReservationIdParamsSchema',
 ];
 
 const dropOpenObjects = (node) => {

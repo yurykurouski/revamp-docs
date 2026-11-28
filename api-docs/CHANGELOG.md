@@ -2,6 +2,16 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.8.0] — 2026-11-28
+
+### Added
+- **Buying a lot (REV-234).** `POST /lots/{id}/reserve` (owner, operator) reserves an `OPEN` lot for 10 minutes and starts a Stripe PaymentIntent; the client secret is returned once and never stored. `GET /reservations/{id}` (every member; the client secret only to owner and operator while pending) and `POST /reservations/{id}/cancel`.
+- `POST /payments/webhook` (public; the `Stripe-Signature` header is the credential, raw body): `payment_intent.succeeded` grants the contact right exactly once; a payment that cannot be granted is refunded; `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.updated` and `refund.failed` are handled.
+- Error codes `PAYMENTS_NOT_CONFIGURED`, `PAYMENT_PROVIDER_ERROR`, `LOT_NOT_AVAILABLE`, `RIGHTS_LIMIT_REACHED`, `RESERVATION_NOT_FOUND`, `RESERVATION_NOT_PENDING`, `INVALID_WEBHOOK_SIGNATURE`. Schemas `Reservation`, `ReservationCreated`.
+
+### Changed
+- `POST /leads` and discovery import of a business whose lot is `RESERVED` answer `409 CONTACT_RIGHT_HELD` until the reservation ends (the lot is not withdrawn).
+
 ## [2.7.0] — 2026-11-28
 
 ### Added

@@ -598,3 +598,19 @@ InterestDemandQuery:
       type: integer
       minimum: 1
       maximum: 1000
+LotIdParams:
+  type: object
+  properties:
+    id:
+      type: string
+      pattern: ^[a-f\d]{24}$
+  required:
+    - id
+ReservationIdParams:
+  type: object
+  properties:
+    id:
+      type: string
+      pattern: ^[a-f\d]{24}$
+  required:
+    - id

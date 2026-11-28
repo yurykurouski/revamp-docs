@@ -39,7 +39,7 @@
 
 ## 3. Модель данных
 
-База `revamp` содержит четырнадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
+База `revamp` содержит шестнадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236), две про покупку лота (`lotreservations`, `ledgerentries`, REV-234) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
 
 | Коллекция (Mongo) | Модель | Что хранит | Почему отдельная коллекция |
 | --- | --- | --- | --- |
@@ -52,6 +52,8 @@
 | `contactrights` | `ContactRight` | Право студии связаться с бизнесом на срок, с периодом охлаждения после (REV-224) | Общий реестр всех студий; история прав не теряется, а действующее держит бизнес (`businesses.contactHold`) |
 | `suppressedaddresses` | `SuppressedAddress` | SHA-256 адресов, отказавшихся от писем (REV-224) | Блок-лист для всех студий без открытых адресов |
 | `lots` | `Lot` | Лот: цена и полоса аудита одного бизнеса, который платформа предлагает студиям (REV-232) | Принадлежит платформе, а не студии; свой жизненный цикл `DRAFT` → `OPEN` → `RESERVED` → `SOLD` / `WITHDRAWN`; не больше одного живого лота на бизнес |
+| `lotreservations` | `LotReservation` | Короткое удержание открытого лота студией, пока она платит (REV-234) | Принадлежит студии; свой жизненный цикл `PENDING` → `SUCCEEDED` / `EXPIRED` / `CANCELED` → `REFUNDING` → `REFUNDED`; не больше одного `PENDING` на лот |
+| `ledgerentries` | `LedgerEntry` | Журнал платёжных событий, только на добавление (REV-234) | Запись не меняется и не удаляется; повторное событие Stripe ничего не пишет |
 | `interests` | `Interest` | Личный интерес студии к нише и городу (REV-236) | Принадлежит студии (`tenantId`); не даёт ни права, ни приоритета, ни лота, а платформа видит только счёт студий |
 | `organizations` | `Organization` | Студия (арендатор) | Корень аккаунтов (REV-206) |
 | `users` | `User` | Пользователь: e-mail, хэш пароля | Один аккаунт на e-mail на всю платформу, студий может быть несколько |
@@ -61,6 +63,8 @@
 **Связи** (все — по ссылке на `_id`, без проверки внешнего ключа на стороне базы):
 
 - `Lead` 1 — N `Audit` (`Audit.leadId`): повторный аудит добавляет новый документ. У платформенного аудита (REV-232) `leadId` нет: его держит только `Audit.businessId`.
+- `Organization` 1 — N `LotReservation` (`LotReservation.tenantId`); `Lot` 1 — N `LotReservation` (`lotId`, `PENDING` не больше одной); `LotReservation.leadId` / `rightId` указывают на лид и право, выданные после оплаты.
+- `LotReservation` 1 — N `LedgerEntry` (`reservationId`); `LedgerEntry.lotId` и `tenantId` повторяют лот и студию.
 - `Organization` 1 — N `Interest` (`Interest.tenantId`, не больше 50 на студию); `Interest.createdBy` указывает на пользователя, добавившего интерес.
 - `Business` 1 — N `Lot` (`Lot.businessId`, живой лот не больше одного); `Lot.auditId` указывает на `COMPLETED`-аудит, по которому назначена цена.
 - `Lead` 1 — 0..1 `MvpProject` (`MvpProject.leadId`, уникальный индекс, REV-201); `MvpProject.auditId` указывает на аудит, по которому он создан.
@@ -272,6 +276,7 @@
 | `withdrawnAt` | Date |  |  | Когда лот снят |
 | `withdrawReason` | String (enum) |  |  | `admin` (снял администратор), `claimed_by_studio` (студия сама добавила бизнес через Add lead или импорт), `opted_out` (бизнес отказался от писем) |
 | `live` | Boolean |  |  | `true`, пока лот может меняться (`DRAFT`, `OPEN`, `RESERVED`); снимается при `SOLD` и `WITHDRAWN`. Держит частичный уникальный индекс: не больше одного живого лота на бизнес |
+| `reservation` | вложенный объект |  |  | Пока лот `RESERVED` (REV-234): `id` (→ `lotreservations`), `tenantId` (студия, которая платит), `expiresAt` (конец удержания). Снимается при любом другом переходе; из `RESERVED` лот выходит только с фильтром по `reservation.id`, поэтому закончившееся удержание не трогает лот, который уже взяла другая студия |
 | `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
 
 ### 4.16. `interests` — интерес студии (REV-236)
@@ -286,6 +291,46 @@
 | `cityKey` | String | да |  | `normalizeCityKey(city)`: NFC, без невидимых символов (`\p{Cf}`), `trim`, пробелы сжаты, нижний регистр `en`. Полного приведения регистра нет: `İstanbul`, `Straße` сохраняют форму. Город только из невидимых символов отклоняется до записи. По нему строятся уникальный индекс и подсчёт спроса |
 | `createdBy` | ObjectId → `users` | да | косв. | Пользователь, добавивший интерес; наружу не отдаётся |
 | `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
+
+### 4.17. `lotreservations` — удержание лота при покупке (REV-234)
+
+Студия, нажавшая «купить», на `LOT_RESERVATION_MINUTES` (10) держит лот `RESERVED` и платит PaymentIntent в Stripe. Данные карты не хранятся нигде в базе: их вводит клиент прямо в Stripe.
+
+| Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
+| --- | --- | --- | --- | --- |
+| `tenantId` | ObjectId → `organizations` | да |  | Студия-покупатель; доступ только через `scopeFor()` |
+| `lotId` | ObjectId → `lots` | да |  | Удерживаемый лот |
+| `businessId` | ObjectId → `businesses` | да |  | Бизнес лота (копия на момент покупки) |
+| `auditId` | ObjectId → `audits` | да |  | Аудит лота; из него при оплате создаётся лид |
+| `userId` | ObjectId → `users` | да | косв. | Пользователь, который начал покупку |
+| `amountCents` | Number | да |  | Цена лота в минимальных единицах, не меньше 0; оплата с другой суммой возвращается |
+| `currency` | String | да |  | Код валюты, верхний регистр; другая валюта оплаты тоже возвращается |
+| `status` | String (enum) |  |  | `PENDING`, `SUCCEEDED`, `EXPIRED`, `CANCELED`, `REFUNDING`, `REFUNDED`; по умолчанию `PENDING`. Переходы — `RESERVATION_TRANSITIONS`: `PENDING` → `SUCCEEDED` / `EXPIRED` / `CANCELED` / `REFUNDING`; `EXPIRED` и `CANCELED` → `REFUNDING`; `REFUNDING` → `REFUNDED`; `SUCCEEDED` и `REFUNDED` конечные. Каждая запись — сравнение-и-замена по `status` |
+| `paymentIntentId` | String |  |  | Идентификатор PaymentIntent в Stripe; пишется один раз после его создания, уникален. Клиентский секрет не хранится и не логируется |
+| `expiresAt` | Date | да |  | Конец удержания |
+| `leadId` | ObjectId → `leads` |  |  | Лид студии, созданный или найденный при успешной оплате |
+| `rightId` | ObjectId → `contactrights` |  |  | Право на контакт (`source: PURCHASE`), выданное при оплате |
+| `refundReason` | String (enum) |  |  | Почему оплата возвращена, а право не выдано: `expired`, `canceled`, `lot_unavailable`, `right_refused`, `opted_out` |
+| `mvpQueued` | Boolean |  |  | Только после покупки: поставлена ли задача генерации MVP (`false` — у лида статус, который генератор не берёт, или постановка не удалась) |
+| `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
+
+### 4.18. `ledgerentries` — журнал платежей (REV-234)
+
+Только добавление: хуки Mongoose запрещают любое обновление и удаление (`LedgerAppendOnlyError`), единственный писатель — `appendLedgerEntry`, а статический тест `ledger-static.spec.ts` падает на любом другом вызове. Защиты на уровне ролей MongoDB нет: у пользователя приложения такой возможности нет.
+
+| Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
+| --- | --- | --- | --- | --- |
+| `tenantId` | ObjectId → `organizations` | да |  | Студия, чей платёж |
+| `reservationId` | ObjectId → `lotreservations` | да |  | Удержание, к которому относится событие |
+| `lotId` | ObjectId → `lots` | да |  | Лот |
+| `type` | String (enum) | да |  | `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_CANCELED`, `REFUND_CREATED`, `REFUND_SUCCEEDED`, `REFUND_FAILED` (Stripe сообщил, что возврат не прошёл; удержание остаётся `REFUNDING`) |
+| `amountCents` | Number | да |  | Сумма события, не меньше 0 |
+| `currency` | String | да |  | Код валюты, верхний регистр |
+| `paymentIntentId` | String |  |  | PaymentIntent Stripe |
+| `refundId` | String |  |  | Возврат Stripe, для событий возврата |
+| `stripeEventId` | String |  |  | Идентификатор события Stripe: уникален, повторное событие ничего не пишет |
+| `reason` | String |  |  | Причина или пояснение, до 300 знаков |
+| `createdAt` | Date |  |  | Время записи; `updatedAt` нет |
 
 ### 4.8. `organizations` — студия
 
@@ -333,6 +378,9 @@ erDiagram
     Business ||--o{ Lot : "businessId (живой лот один)"
     Audit ||--o{ Lot : "auditId"
     Organization ||--o{ Interest : "tenantId (unique с niche, cityKey)"
+    Organization ||--o{ LotReservation : "tenantId"
+    Lot ||--o{ LotReservation : "lotId (PENDING одна)"
+    LotReservation ||--o{ LedgerEntry : "reservationId"
     Organization ||--o{ Lead : "tenantId"
     Lead ||--o| MvpProject : "leadId (unique)"
     Lead ||--o| EmailCampaign : "leadId (unique)"
@@ -378,6 +426,13 @@ erDiagram
 | `lots` | `{ businessId: 1 }` с условием `live: true` | **уникальный, частичный** | У бизнеса не больше одного живого лота (`DRAFT`, `OPEN`, `RESERVED`); второй `POST /admin/lots` — `409 LOT_ALREADY_LIVE`, в том числе при гонке. Поле `live` снимается у `SOLD` и `WITHDRAWN`, поэтому снятый лот не мешает новому |
 | `lots` | `{ status: 1, niche: 1, city: 1, band: 1 }` | составной | Список `GET /admin/lots` по статусу и будущая витрина студий по нише, городу и полосе (REV-233) |
 | `lots` | `{ auditId: 1 }` | однополевой | Лоты аудита |
+| `lotreservations` | `{ lotId: 1 }` с условием `status: PENDING` | **уникальный, частичный** | Не больше одного ожидающего удержания на лот: вторая защита за сравнением-и-заменой самого лота (`OPEN` → `RESERVED`) |
+| `lotreservations` | `{ paymentIntentId: 1 }` | **уникальный, разреженный** | Вебхук находит удержание по PaymentIntent; у удержания без оплаты (ещё не создан) поля нет |
+| `lotreservations` | `{ tenantId: 1, status: 1 }` | составной | Предел `MAX_PURCHASED_RIGHTS_PER_STUDIO`: счёт ожидающих удержаний студии |
+| `lotreservations` | `{ status: 1, expiresAt: 1 }` | составной | Подмёт просроченных `PENDING` при старте воркера и каждые 60 с |
+| `ledgerentries` | `{ stripeEventId: 1 }` | **уникальный, разреженный** | Повторное событие Stripe не пишет вторую запись |
+| `ledgerentries` | `{ reservationId: 1, type: 1 }` | **уникальный, частичный** | Для типов `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `REFUND_CREATED`, `REFUND_SUCCEEDED`: у удержания по одной записи каждого (повтор задачи не пишет дважды) |
+| `ledgerentries` | `{ tenantId: 1, createdAt: -1 }`, `{ reservationId: 1, createdAt: 1 }` | составные | Журнал студии, новые первыми, и история одного удержания |
 | `interests` | `{ tenantId: 1, niche: 1, cityKey: 1 }` | **уникальный** составной | Студия не заводит один интерес дважды: повтор — E11000 → `409 INTEREST_ALREADY_EXISTS` (с `details.interestId` собственного интереса); он же обслуживает «интересы студии» (`GET /interests`) |
 | `interests` | `{ niche: 1, cityKey: 1 }` | составной | Подсчёт спроса `GET /admin/demand`: группировка по нише и городу, фильтр по нише |
 | `lots` | `{ status: 1, releaseAt: -1 }` | составной | `GET /lots` (REV-233): открытые лоты с `releaseAt <= now`, новые первыми, без просмотра всей коллекции |
@@ -402,8 +457,8 @@ erDiagram
 | Вид | Что и где |
 | --- | --- |
 | Первичный ключ | `_id` (`ObjectId`) в каждой коллекции; база создаёт уникальный индекс по нему сама |
-| Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`, `Interest.tenantId` / `createdBy`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
-| Уникальность | `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
+| Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`, `Interest.tenantId` / `createdBy`, `LotReservation.tenantId` / `lotId` / `businessId` / `auditId` / `userId` / `leadId` / `rightId`, `LedgerEntry.tenantId` / `reservationId` / `lotId`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
+| Уникальность | `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для четырёх однократных типов (REV-234), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
 | Обязательность | `required` в схемах: для `Lead` — `businessName`, `originalUrl`, `domain`; для `EmailCampaign` — `leadId`, `senderEmail`, `recipientEmail`, `subject`, `bodyHtml`, `trackingToken` (полный список — в словаре) |
 | Допустимые значения | `enum` у `niche`, `source`, `status` (в трёх коллекциях), `operatorLocale`, `siteComplexity`, `eventType`, `impact` нарушения доступности, `measurementErrors.measurement` |
 | Диапазоны | `totalScore` и все `scores.*` от 0 до 100; `scrollDepthPercent` 0–100; `dwellTimeSeconds` ≥ 0; `businessName`, `city`, `ownerName` ≤ 100 знаков, `contactPhone` ≤ 30 |
@@ -499,6 +554,7 @@ erDiagram
 | Пароль MongoDB в адресе подключения | логи API, воркеров, скриптов | **Маскирован.** `redactMongoUri` заменяет пароль на `***`; логировать адрес напрямую нельзя по правилам проекта |
 | Геолокация оператора | `GET /discovery/reverse-geocode` | **Минимизированы.** Ответ ограничен уровнем города, улица оператора не возвращается и не хранится |
 | Контакты бизнеса: `contactEmail`, `contactPhone`, `phoneE164`, `ownerName`, `recipientEmail`, `extractedContacts` | `leads`, `emailcampaigns`, `audits` | **Не маскированы.** Берутся из публичных источников (сайт бизнеса, карты), читаются приложением и оператором; доступ ограничен ролями и паролем на базу |
+| Платёж за лот (REV-234) | `lotreservations`, `ledgerentries` | **Данные карты не хранятся.** Номер и срок карты вводит клиент прямо в Stripe; в базе только идентификаторы (`paymentIntentId`, `refundId`, `stripeEventId`), суммы и статусы. Клиентский секрет PaymentIntent не хранится и не логируется: он отдаётся один раз в ответе `POST /lots/{id}/reserve` и заново читается из Stripe при `GET /reservations/{id}` (только `owner` и `operator`). `userId` — идентификатор пользователя, наружу не отдаётся |
 | Интерес студии (REV-236) | `interests` | **Личные данные студии, не бизнеса.** Платформа видит только счёт студий по нише и городу; идентификаторы студии, пользователя и интереса в ответ `GET /admin/demand` не входят. Город в ответе — самое раннее написание одной студии, видно только администраторам платформы. `createdBy` (id пользователя) наружу не отдаётся |
 | `userAgent` | `analyticsevents` | **Не маскирован**, хранится как пришёл |
 | Контакты в сгенерированной демо-странице | `MvpProject.page` | Модель пишет только плейсхолдеры (`{{phone}}`, `{{email}}`, `{{address}}`), реальные контакты подставляет код из проверенных данных, и модель никогда их не видит |

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.7.0
+  version: 2.8.0
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -56,6 +56,8 @@ tags:
     description: Finding local businesses on OpenStreetMap or Google Places
   - name: Tracking
     description: Public endpoints called by email clients and by the published prototype pages
+  - name: Purchases
+    description: Buying a lot with Stripe, and the signed webhook that grants the right (REV-234)
   - name: Interests
     description: A studio's private interests in a niche and a city (REV-236)
   - name: Lots
@@ -2505,6 +2507,215 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /lots/{id}/reserve:
+    post:
+      tags:
+        - Purchases
+      operationId: reserveLot
+      summary: Reserve an open lot and start its payment
+      description: |
+        Owner and operator (a viewer gets `403`). In one transaction the lot moves `OPEN` to `RESERVED` and a
+        `PENDING` reservation is made for `LOT_RESERVATION_MINUTES` (10). A Stripe PaymentIntent is created with the
+        idempotency key `reserve-<reservationId>`. The **client secret is returned once** and is never stored or
+        logged; confirm the payment in the browser with Stripe.js and the `publishableKey`. The right to contact the
+        business is granted only by the signed webhook, never by this call. Without Stripe keys the route answers
+        `503 PAYMENTS_NOT_CONFIGURED` and writes nothing. If Stripe fails, the reservation is canceled and the
+        answer is `502`.
+
+        A studio holds at most `MAX_PURCHASED_RIGHTS_PER_STUDIO` (10) purchased rights and pending reservations
+        together. A missing, unreleased, reserved, sold or withdrawn lot, or a business that cannot be bought, all
+        answer the same `409 LOT_NOT_AVAILABLE`.
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdPath'
+      responses:
+        '201':
+          description: The reservation and the payment to confirm
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    $ref: '#/components/schemas/ReservationCreated'
+        '400':
+          $ref: '#/components/responses/InvalidId'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: '`LOT_NOT_AVAILABLE` (one answer for every reason) or `RIGHTS_LIMIT_REACHED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: '`PAYMENT_PROVIDER_ERROR`: Stripe could not start the payment; the reservation was canceled and the lot is open again'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: '`PAYMENTS_NOT_CONFIGURED`: this server has no Stripe keys; nothing was written'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /reservations/{id}:
+    get:
+      tags:
+        - Purchases
+      operationId: getReservation
+      summary: The studio's reservation
+      description: |
+        Every studio member. Another studio's reservation answers the same `404` as a missing one. While the
+        reservation is `PENDING` and not over, an owner or operator also gets a `clientSecret` (read from Stripe), so
+        a reloaded page can pay; a viewer reads the same body without it. `mvpQueued` appears once the reservation is
+        `SUCCEEDED`. Poll this route after paying: the status changes when the webhook arrives.
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdPath'
+      responses:
+        '200':
+          description: The reservation
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+        '400':
+          $ref: '#/components/responses/InvalidId'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: '`RESERVATION_NOT_FOUND` (also for another studio''s reservation)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: '`PAYMENT_PROVIDER_ERROR`: the client secret could not be read from Stripe'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /reservations/{id}/cancel:
+    post:
+      tags:
+        - Purchases
+      operationId: cancelReservation
+      summary: Give a pending reservation up
+      description: |
+        Owner and operator. The lot is open again and the PaymentIntent is canceled. A payment that still arrives
+        (a cancel that failed, or a payment that won the race) is refunded by the webhook with reason `canceled`.
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdPath'
+      responses:
+        '200':
+          description: Canceled
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    type: object
+                    required:
+                      - status
+                    properties:
+                      status:
+                        type: string
+                        enum:
+                          - CANCELED
+        '400':
+          $ref: '#/components/responses/InvalidId'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: '`RESERVATION_NOT_FOUND`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: '`RESERVATION_NOT_PENDING`: the reservation already ended or was paid'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /payments/webhook:
+    post:
+      tags:
+        - Purchases
+      operationId: receiveStripeWebhook
+      summary: Stripe's event endpoint
+      description: |
+        **Public**: Stripe calls it, and the `Stripe-Signature` header is the credential (verified with
+        `STRIPE_WEBHOOK_SECRET`). The signature covers the exact bytes of the body, so the route reads the body raw;
+        do not re-serialize it. Subscribe the endpoint to `payment_intent.succeeded`, `payment_intent.payment_failed`,
+        `payment_intent.canceled`, `refund.updated` and `refund.failed`; other events are acknowledged and ignored.
+
+        `payment_intent.succeeded` grants the right in one transaction (reservation `SUCCEEDED`, lot `SOLD`, the
+        studio's lead, a `PURCHASE` contact right, a ledger entry); a replayed event changes nothing. A payment that
+        cannot be granted (expired or canceled reservation, withdrawn lot, opt-out, a different amount, a refused
+        right) is refunded; `refund.updated` marks it `REFUNDED` only when Stripe reports success, and
+        `refund.failed` leaves it `REFUNDING` to be retried. When handling fails the route answers `5xx`, and Stripe
+        retries.
+      security: []
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: true
+          description: Stripe's signature of the raw body
+          schema:
+            type: string
+      requestBody:
+        required: true
+        description: A Stripe event, exactly as Stripe sent it
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          $ref: '#/components/responses/Ok'
+        '400':
+          description: '`INVALID_WEBHOOK_SIGNATURE`: the signature is missing or does not match the body'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: '`PAYMENTS_NOT_CONFIGURED`: this server has no Stripe keys'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /track/open/{token}.gif:
     get:
       tags:
@@ -2990,6 +3201,13 @@ components:
         - INTEREST_NOT_FOUND
         - INTEREST_ALREADY_EXISTS
         - INTEREST_LIMIT_REACHED
+        - PAYMENTS_NOT_CONFIGURED
+        - PAYMENT_PROVIDER_ERROR
+        - LOT_NOT_AVAILABLE
+        - RIGHTS_LIMIT_REACHED
+        - RESERVATION_NOT_FOUND
+        - RESERVATION_NOT_PENDING
+        - INVALID_WEBHOOK_SIGNATURE
     ErrorResponse:
       type: object
       required:
@@ -3562,6 +3780,88 @@ components:
         updatedAt:
           type: string
           format: date-time
+    ReservationCreated:
+      type: object
+      description: '`IReserveLotResponse` in `@revamp/shared-types`. The client secret is shown once and never stored.'
+      required:
+        - reservationId
+        - clientSecret
+        - expiresAt
+        - amountCents
+        - currency
+      properties:
+        reservationId:
+          $ref: '#/components/schemas/ObjectId'
+        clientSecret:
+          type: string
+          description: The PaymentIntent client secret; confirm the payment with Stripe.js
+        publishableKey:
+          type: string
+          description: Stripe publishable key (when configured)
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the reservation ends if unpaid
+        amountCents:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          example: EUR
+    Reservation:
+      type: object
+      description: |
+        `IReservationView` in `@revamp/shared-types`. `PENDING` to `SUCCEEDED`, `EXPIRED` or `CANCELED`; `EXPIRED` and
+        `CANCELED` to `REFUNDING` when a payment still arrives; `REFUNDING` to `REFUNDED`.
+      required:
+        - id
+        - lotId
+        - status
+        - expiresAt
+        - amountCents
+        - currency
+      properties:
+        id:
+          $ref: '#/components/schemas/ObjectId'
+        lotId:
+          $ref: '#/components/schemas/ObjectId'
+        status:
+          type: string
+          enum:
+            - PENDING
+            - SUCCEEDED
+            - EXPIRED
+            - CANCELED
+            - REFUNDING
+            - REFUNDED
+        expiresAt:
+          type: string
+          format: date-time
+        amountCents:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          example: EUR
+        leadId:
+          $ref: '#/components/schemas/ObjectId'
+          description: The studio's lead
+          once the purchase succeeded: null
+        refundReason:
+          type: string
+          enum:
+            - expired
+            - canceled
+            - lot_unavailable
+            - right_refused
+            - opted_out
+          description: Why the payment was refunded instead of granting a right
+        mvpQueued:
+          type: boolean
+          description: 'Only when `SUCCEEDED`: whether MVP generation was queued for the bought lead'
+        clientSecret:
+          type: string
+          description: Only to an owner or operator, while `PENDING` and not over
     Interest:
       type: object
       description: '`IInterest` in `@revamp/shared-types`. A studio''s private interest in a niche and a city.'

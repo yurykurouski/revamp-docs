@@ -986,6 +986,33 @@ interface IInterestDocument {
 * `cityKey` — `normalizeCityKey` (`@revamp/validation`): NFC, без символов `\p{Cf}`, `trim`, пробелы сжаты, `toLocaleLowerCase('en')`. Полного приведения регистра нет (`İstanbul`, `Straße` сохраняют форму); город только из невидимых символов отклоняется.
 * Индексы: уникальный `{ tenantId, niche, cityKey }` и `{ niche, cityKey }`. На студию не больше `MAX_INTERESTS_PER_STUDIO` (50); при гонке предел мягкий.
 
+#### 6d. `lotreservations`, `ledgerentries` — покупка лота (REV-234, эпик E3)
+```typescript
+interface ILotReservationDocument {
+  _id: Types.ObjectId;
+  tenantId: Types.ObjectId; lotId: Types.ObjectId; businessId: Types.ObjectId; auditId: Types.ObjectId; userId: Types.ObjectId;
+  amountCents: number; currency: string;
+  status: 'PENDING' | 'SUCCEEDED' | 'EXPIRED' | 'CANCELED' | 'REFUNDING' | 'REFUNDED';
+  paymentIntentId?: string;     // Stripe, уникален; клиентский секрет не хранится
+  expiresAt: Date;
+  leadId?: Types.ObjectId; rightId?: Types.ObjectId;   // после оплаты
+  refundReason?: 'expired' | 'canceled' | 'lot_unavailable' | 'right_refused' | 'opted_out';
+  mvpQueued?: boolean;
+}
+interface ILedgerEntryDocument {   // только добавление
+  tenantId: Types.ObjectId; reservationId: Types.ObjectId; lotId: Types.ObjectId;
+  type: 'PAYMENT_CREATED' | 'PAYMENT_SUCCEEDED' | 'PAYMENT_FAILED' | 'PAYMENT_CANCELED' | 'REFUND_CREATED' | 'REFUND_SUCCEEDED' | 'REFUND_FAILED';
+  amountCents: number; currency: string;
+  paymentIntentId?: string; refundId?: string; stripeEventId?: string; reason?: string;
+}
+```
+* `Lot.reservation { id, tenantId, expiresAt }` ставится вместе со статусом `RESERVED` и снимается при любом другом переходе; из `RESERVED` лот выходит только с фильтром по `reservation.id`.
+* Переходы удержания — `RESERVATION_TRANSITIONS` (`@revamp/validation`): `PENDING` → `SUCCEEDED` / `EXPIRED` / `CANCELED` / `REFUNDING`; `EXPIRED` и `CANCELED` → `REFUNDING`; `REFUNDING` → `REFUNDED`. Каждая запись — сравнение-и-замена по `status`.
+* Транзакции в `packages/db/src/lot-purchase.ts`: `reserveLot` (пишет документ студии, чтобы её собственные резервирования шли по очереди; считает действующие права `PURCHASE` и ожидающие удержания против `MAX_PURCHASED_RIGHTS_PER_STUDIO`; проверяет бизнес записью, как `createLot`), `expireLotReservation`, `cancelLotReservation`, `completeLotPurchase`, `markRefunded`.
+* `completeLotPurchase` выдаёт право ровно один раз: удержание `PENDING` → `SUCCEEDED`, лот `RESERVED` → `SOLD`, лид студии (создаётся `AUDITED` с тегом `purchased` из аудита лота или берётся существующий), `grantContactRight` с `source: 'PURCHASE'` и запись `PAYMENT_SUCCEEDED` — одной транзакцией. Любая оплата, которую нельзя выдать правом (удержание истекло или отменено, лот снят, не совпали сумма или валюта, бизнес отказался, право отказано), получает возврат с причиной (`refundReason`).
+* Журнал: хуки Mongoose запрещают обновление и удаление, писатель один — `appendLedgerEntry`; статический тест проверяет вызовы. Индексы: уникальные `lotreservations.{ lotId }` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId`, частичный `ledgerentries.{ reservationId, type }` для однократных типов.
+* Add lead студии на бизнес с лотом `RESERVED` отвечает `409 CONTACT_RIGHT_HELD` до конца удержания, как при любом удержании (REV-232 оставлял `RESERVED` нетронутым). Отказ бизнеса от писем снимает и `RESERVED` лот; ожидающее удержание остаётся, а пришедшая оплата возвращается (`opted_out`).
+
 #### 7. `organizations`, `users`, `memberships` (REV-206)
 ```typescript
 interface IOrganization { _id: Types.ObjectId; name: string;              // ≤ 100 знаков
@@ -1091,6 +1118,13 @@ interface IInvitation {                      // REV-207
 | `404` | `INTEREST_NOT_FOUND` | `DELETE /interests/:id`: интереса нет или он другой студии (REV-236) |
 | `409` | `INTEREST_ALREADY_EXISTS` | `POST /interests`: у студии уже есть такая пара ниша и город, `details.interestId` — её собственный интерес (REV-236) |
 | `409` | `INTEREST_LIMIT_REACHED` | `POST /interests`: у студии уже 50 интересов (REV-236) |
+| `503` | `PAYMENTS_NOT_CONFIGURED` | `POST /lots/:id/reserve`, `POST /payments/webhook`: на сервере нет ключей Stripe; подставной оплаты нет, ничего не пишется (REV-234) |
+| `502` | `PAYMENT_PROVIDER_ERROR` | `POST /lots/:id/reserve`, `GET /reservations/:id`: Stripe не создал или не отдал платёж; резервирование отменено (REV-234) |
+| `409` | `LOT_NOT_AVAILABLE` | `POST /lots/:id/reserve`: лота нет, он не выпущен, уже зарезервирован, продан или снят, либо бизнес нельзя купить; один ответ на все случаи (REV-234) |
+| `409` | `RIGHTS_LIMIT_REACHED` | `POST /lots/:id/reserve`: у студии уже `MAX_PURCHASED_RIGHTS_PER_STUDIO` (10) купленных прав и ожидающих удержаний (REV-234) |
+| `404` | `RESERVATION_NOT_FOUND` | `GET /reservations/:id`, `POST /reservations/:id/cancel`: удержания нет или оно другой студии (REV-234) |
+| `409` | `RESERVATION_NOT_PENDING` | `POST /reservations/:id/cancel`: удержание уже не ожидает оплаты (REV-234) |
+| `400` | `INVALID_WEBHOOK_SIGNATURE` | `POST /payments/webhook`: подпись `Stripe-Signature` отсутствует или не сходится с телом (REV-234) |
 | `404` | `OUTBOX_NOT_FOUND` | `GET /outreach/:id/outbox`: для лида не записано ни одного письма (REV-221) |
 | `504` | `EMAIL_TEST_TIMEOUT` | `POST /outreach/:id/test`: воркеры не ответили за 30 с |
 | `502` | `EMAIL_SEND_FAILED` | `POST /outreach/:id/test`: воркер не смог собрать тестовое письмо |
@@ -1208,6 +1242,60 @@ interface IInvitation {                      // REV-207
 | `DELETE` | `/interests/:id` | Удалить свой интерес: `200 { success: true }`; `404 INTEREST_NOT_FOUND` (нет или чужой), `400` на неверный id | — |
 | `GET` | `/admin/demand` | **Только администратор платформы.** Спрос: `200 { data: [{ niche, city, studios }] }`, где `studios` — число разных студий; `city` — самое раннее написание (текст одной студии, видно только администраторам); без id; порядок: `studios` убыв., `niche`, `city` | `InterestDemandQuerySchema`: `niche?`, `minStudios` (1–1000, по умолчанию 1) |
 
+### 5.9. Покупка лота (`/lots/:id/reserve`, `/reservations`, `/payments/webhook`)
+Покупка (REV-234, эпик E3): студия резервирует открытый лот, платит PaymentIntent в Stripe (тестовый режим), а право на контакт выдаёт вебхук. Резервирование и отмена — `owner` и `operator` (`requireWriter`, `viewer` получает `403`); читают все участники. Без `STRIPE_SECRET_KEY` покупка отвечает `503 PAYMENTS_NOT_CONFIGURED`, подставной оплаты нет.
+
+| Метод | Эндпоинт | Описание | Body / Параметры |
+|---|---|---|---|
+| `POST` | `/lots/:id/reserve` | Сравнение-и-замена `OPEN` → `RESERVED` и удержание `PENDING` на `LOT_RESERVATION_MINUTES` (10); PaymentIntent с ключом идемпотентности `reserve-<reservationId>`. `201 { reservationId, clientSecret, publishableKey?, expiresAt, amountCents, currency }`; секрет отдаётся один раз и нигде не хранится. `409 LOT_NOT_AVAILABLE` (один ответ на любую причину), `409 RIGHTS_LIMIT_REACHED`, `502 PAYMENT_PROVIDER_ERROR` (удержание снято), `503 PAYMENTS_NOT_CONFIGURED`; лимит прав по студии выстроен в очередь | `LotIdParamsSchema`: `{ id }` |
+| `GET` | `/reservations/:id` | Своё удержание: `{ id, lotId, status, expiresAt, amountCents, currency, leadId?, refundReason?, mvpQueued?, clientSecret? }`; `clientSecret` читается из Stripe и только у `owner` и `operator`, пока удержание `PENDING` и не истекло; `mvpQueued` — при `SUCCEEDED`. `404 RESERVATION_NOT_FOUND` (и чужое) | `ReservationIdParamsSchema`: `{ id }` |
+| `POST` | `/reservations/:id/cancel` | Студия отказывается: лот снова `OPEN`, PaymentIntent отменяется. `200 { status: CANCELED }`; `409 RESERVATION_NOT_PENDING`; пришедшая позже оплата возвращается (`canceled`) | `ReservationIdParamsSchema` |
+| `POST` | `/payments/webhook` | **Публичный**: подпись `Stripe-Signature` — учётные данные; тело читается сырым (`express.raw`, `express.json` этот путь не трогает), потому что подпись покрывает точные байты. `200 { success: true }`; `400 INVALID_WEBHOOK_SIGNATURE`; `503 PAYMENTS_NOT_CONFIGURED`; при сбое обработки 5xx, Stripe повторяет, каждый шаг идемпотентен. Обрабатываются `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `refund.updated`, `refund.failed` | сырое тело события Stripe |
+
+**Вебхук.** Удержание находится по PaymentIntent, метаданные должны совпасть. `payment_intent.succeeded` запускает `completeLotPurchase` одной транзакцией (удержание → `SUCCEEDED`, лот → `SOLD`, лид, право `PURCHASE`, запись `PAYMENT_SUCCEEDED`); повтор того же или другого события — без действия. Оплата, которую нельзя выдать правом, возвращается; возврат помечается `REFUNDED`, только когда Stripe сообщил об успехе (`refund.updated`), а `refund.failed` пишет `REFUND_FAILED` и оставляет `REFUNDING`.
+
+**Покупка (последовательность).**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor St as Студия (owner/operator)
+    participant UI as Дашборд
+    participant API as API Gateway
+    participant DB as MongoDB
+    participant S as Stripe
+    participant Q as lot-reservation-queue
+    participant W as Reservation Worker
+    participant M as ai-gen-queue
+
+    St->>UI: Купить лот
+    UI->>API: POST /lots/:id/reserve
+    API->>DB: Транзакция: лот OPEN → RESERVED, LotReservation PENDING (предел прав, допустимость бизнеса)
+    API->>S: PaymentIntent (ключ идемпотентности reserve-<reservationId>)
+    API->>DB: paymentIntentId, запись PAYMENT_CREATED
+    API->>Q: Задержанная задача reservation-expiry-<id> (на время удержания)
+    API-->>UI: 201 { reservationId, clientSecret, expiresAt }
+    UI->>S: Оплата картой (данные карты идут только в Stripe)
+    alt Оплата прошла
+        S->>API: POST /payments/webhook payment_intent.succeeded (подпись на сыром теле)
+        API->>DB: Одна транзакция: PENDING → SUCCEEDED, лот → SOLD, лид AUDITED, право PURCHASE, PAYMENT_SUCCEEDED
+        API->>M: Задача генерации MVP (только для лида в AUDITED, mvpQueued)
+        UI->>API: GET /reservations/:id (поллинг)
+        API-->>UI: SUCCEEDED, leadId
+    else Время вышло или отмена
+        Q->>W: Задача истечения (и подмёт каждые 60 с)
+        W->>DB: Транзакция: PENDING → EXPIRED, лот → OPEN
+        W->>S: Отмена PaymentIntent
+        Note over API,S: Оплата, пришедшая позже, возвращается (refundReason expired / canceled)
+    else Оплату нельзя выдать правом
+        S->>API: payment_intent.succeeded (лот снят, отказ бизнеса, не та сумма, право отказано)
+        API->>S: Возврат (refund)
+        S->>API: refund.updated succeeded
+        API->>DB: REFUNDING → REFUNDED, запись REFUND_SUCCEEDED
+        Note over API,S: refund.failed пишет REFUND_FAILED, удержание остаётся REFUNDING, возврат повторится
+    end
+```
+
 ---
 
 ## 6. Архитектура очередей задач (BullMQ & Redis)
@@ -1232,6 +1320,7 @@ graph LR
         Q_Mail[(email-queue)]
         Q_Test[(email-test-queue)]
         Q_Page[(mvp-page-queue)]
+        Q_Lot[(lot-reservation-queue)]
     end
 
     subgraph Workers_Pool [Node.js Workers]
@@ -1242,6 +1331,7 @@ graph LR
         W4[Email Dispatcher<br/>Concurrency: 1, 1 письмо / 180 с]
         W5[Email Test Sender<br/>Concurrency: 1, без лимита]
         W6[MVP Page Worker<br/>Concurrency: 1]
+        W7[Lot Reservation Worker]
     end
 
     API_Disc --> Q_Disc --> W0
@@ -1260,6 +1350,7 @@ graph LR
     Q_Mail --> W4
     HITL -->|Тест себе| Q_Test --> W5
     HITL -->|Изменение, цвета и шрифты, восстановление| Q_Page --> W6
+    API_Reserve[POST /lots/:id/reserve] --> Q_Lot --> W7
 ```
 
 ### Настройки воркеров:
@@ -1299,6 +1390,11 @@ graph LR
    * `change` — генератор страницы в режиме `change` (Агент 2): текущая сырая страница и слова оператора, `checkMvpPage`, один повтор; `controls` — сохраняет цвета и шрифты оператора без модели; `restore` — проверяет сырую страницу версии по текущему аудиту (`unusable_version` → `409 MVP_VERSION_UNUSABLE`).
    * Публикация — тот же путь, что у деплоя (`publishFinishedPage`): `finishMvpPage`, выгрузка, стандарты, скорость, полнота, флаги, баннер; новая версия (`change`, `restore`) и `editedAt` пишутся одним обновлением, не больше `MVP_MAX_VERSIONS` версий.
    * Задача несет `deadline`: воркер начинает публикацию, только если до срока осталось больше `PUBLISH_MARGIN_MS` (90 с), иначе ничего не меняет (`expired`); лид, покинувший `NEEDS_APPROVAL` за время ответа модели, тоже не меняется.
+8. **`lot-reservation-queue` Worker (REV-234):**
+   * Данные `{ reservationId, tenantId }`; воркер отказывает задаче с чужим `tenantId` (`UnrecoverableError`, ничего не пишется). Одна задержанная задача на удержание, `jobId` = `reservation-expiry-<id>`, ставит её API на время удержания (10 минут).
+   * Задача истечения: `expireLotReservation` (`PENDING` → `EXPIRED` и лот `RESERVED` → `OPEN` одной транзакцией), затем отмена PaymentIntent, только если это выполнение истекло удержание. Повтор или задача после оплаты ничего не пишет и не отменяет; уже оплаченный PaymentIntent остаётся вебхуку, который его вернёт. Без ключей Stripe удержание всё равно истекает, воркер лишь пишет в лог, что платёж не отменён.
+   * Подмёт: `upsertJobScheduler` с постоянным id `lot-reservation-sweep` создаёт одну повторяющуюся задачу `sweep` каждые 60 с, она истекает просроченные `PENDING` теми же функциями (без студии), поэтому удержание, потерянное при сбое постановки или трёх неудачных попытках, истекает не позже чем через минуту. Перед добавлением задачи с тем же id старая неудачная или завершённая удаляется (BullMQ игнорирует добавление с существующим id). Подмёт идёт и при старте воркера: просроченные удержания истекают, остальным ставится истечение заново.
+
 ---
 
 ## 7. Безопасность, отказоустойчивость и соответствие нормам
