@@ -56,8 +56,8 @@ flowchart TB
   subgraph State["store/ — Zustand"]
     useAuthStore; useThemeStore; useLanguageStore; useLeadFilterStore
   end
-  subgraph Api["api/client.ts — единая точка запросов"]
-    authFetch --> ApiError
+  subgraph Api["api/ — транспорт http.ts и модули по разделам"]
+    areas["leads, mvp, audit, outreach, discovery, auth, team, sender, market, admin"] --> http["http.ts: authFetch, loggedFetch, ApiError"]
   end
   subgraph Pure["utils/ — чистые функции"]
     reviewQueue; leadStages; shortcuts; mvpPage; completeness
@@ -84,7 +84,7 @@ apps/dashboard/src/
 │   └── leadReview/        # 14 компонентов ревью лида: шаги Audit / Prototype / Email, инструменты дизайна
 ├── hooks/                 # 10 хуков: запросы (React Query), черновик письма, права, горячие клавиши
 ├── store/                 # 6 сторов Zustand
-├── api/client.ts          # authFetch, ApiError, apiClient / authApi / organizationApi / invitationApi, мапперы
+├── api/                   # http.ts (транспорт, ApiError, чтение ответов) + 10 модулей по разделам; client.ts — реэкспорт и фасад apiClient (REV-246)
 ├── utils/                 # 14 модулей чистой логики (очередь ревью, стадии, проверки MVP, шорткаты)
 ├── theme/theme.ts         # MUI-тема: токены светлой и тёмной схем, типографика, переопределения компонентов
 └── i18n/                  # i18next, 5 языков: en, ru, be, pl, lt
@@ -162,7 +162,7 @@ flowchart LR
 
 ## 6. Работа с API
 
-* **Одна точка запросов** — `api/client.ts`. Все вызовы идут через `authFetch`: добавляет `Authorization: Bearer`, на `401` выходит из сессии, на `403` перечитывает роль (`GET /auth/me`). Только `register`/`login` используют обычный `fetch` (там `401` — неверный пароль, а не истёкшая сессия).
+* **Один транспорт, запросы по разделам (REV-246)** — `api/http.ts` единственный вызывает `fetch` и читает ответы с ошибкой: `loggedFetch` (логирование 5xx и сетевых сбоев, REV-212), `authFetch` (добавляет `Authorization: Bearer`, на `401` выходит из сессии, на `403` перечитывает роль через `GET /auth/me`), `ApiError` и функции чтения ответа. Запросы разложены по модулям разделов (`leads`, `mvp`, `audit`, `outreach`, `discovery`, `auth`, `team`, `sender`, `market`, `admin`); `client.ts` только реэкспортирует их и собирает фасад `apiClient`, поэтому прежние импорты работают. Без сессии (`register`, `login`, ссылка-приглашение) запросы идут через `loggedFetch`: там `401` — неверный пароль, а не истёкшая сессия. Границы проверяет `api/__tests__/boundaries.spec.ts`.
 * **Ошибки API** приходят в одном формате `{ success: false, error: { code, message, details? } }` и превращаются в `ApiError` (`message`, `status`, `code`, `details`); компоненты ветвятся по `code`.
 * **Типы** — из `@revamp/shared-types`; мапперы (`mapServerLead`, `mapServerAudit`) читают только поля, которые API действительно возвращает, а запись без `_id` считается ошибкой ответа.
 * **Документация API**, с которым работает клиент: [`api-docs/reference/openapi.yaml`](api-docs/reference/openapi.yaml) (OpenAPI 3.0.3, 39 операций, схемы, примеры запросов и ответов, коды ошибок) и руководства в `api-docs/guides/`.
@@ -188,7 +188,7 @@ flowchart LR
 | Загрузка | `Skeleton` (настройки, команда, выбор модели), `CircularProgress` / `LinearProgress` на кнопках и в списках (19 компонентов), оверлей перегенерации |
 | Пусто | Пустые состояния корзин очереди и списков |
 
-**Ошибки рендера и логирование (REV-212):** `ErrorBoundary` (`components/ErrorBoundary.tsx`) стоит на двух уровнях: `page` вокруг всех маршрутов (`RoutedApp` в `App.tsx`, покрывает и полноэкранный предпросмотр) и `section` вокруг `Outlet` в `Layout`, поэтому при падении страницы навигация и верхняя панель продолжают работать. Экран «Что-то пошло не так» с кнопками «Перезагрузить» и «К очереди» сбрасывается при переходе на другой маршрут. Все ошибки пишет один модуль `utils/logger.ts` (`logClientError`), остальной код дашборда не может вызывать `console` (правило ESLint `no-console`). `loggedFetch` в `api/client.ts` логирует сетевые сбои и ответы 5xx (метод, путь без строки запроса, статус, код ошибки; токен и тело никогда), 4xx не логируются; `utils/globalErrorLogging.ts` ловит `error` и `unhandledrejection` вне React. Логи идут только в консоль браузера; внешний приёмник можно добавить в `logger.ts`.
+**Ошибки рендера и логирование (REV-212):** `ErrorBoundary` (`components/ErrorBoundary.tsx`) стоит на двух уровнях: `page` вокруг всех маршрутов (`RoutedApp` в `App.tsx`, покрывает и полноэкранный предпросмотр) и `section` вокруг `Outlet` в `Layout`, поэтому при падении страницы навигация и верхняя панель продолжают работать. Экран «Что-то пошло не так» с кнопками «Перезагрузить» и «К очереди» сбрасывается при переходе на другой маршрут. Все ошибки пишет один модуль `utils/logger.ts` (`logClientError`), остальной код дашборда не может вызывать `console` (правило ESLint `no-console`). `loggedFetch` в `api/http.ts` логирует сетевые сбои и ответы 5xx (метод, путь без строки запроса, статус, код ошибки; токен и тело никогда), 4xx не логируются; `utils/globalErrorLogging.ts` ловит `error` и `unhandledrejection` вне React. Логи идут только в консоль браузера; внешний приёмник можно добавить в `logger.ts`.
 
 ## 9. Интерфейс: UI-кит, адаптивность, тема, доступность
 
@@ -240,7 +240,7 @@ flowchart LR
 | --- | --- | --- |
 | **4. Advanced UI/UX** — основное | Светлая/тёмная тема с проверкой контраста WCAG AA в тестах; собственные компоненты поверх MUI; ARIA, горячие клавиши с реестром и подсказкой, `aria-keyshortcuts`; анимации переходов MUI (`Fade`, `Collapse`, `Slide`); 5 языков; KPI-счётчики воронки | Графиков (charts) нет — счётчики только числами |
 | **2. Advanced State Management** — частично | Разделение серверного (React Query) и клиентского (Zustand) состояния; цепочки асинхронных операций: правка MVP ждёт воркер до 420 с, очередь ревью удерживает выбранный лид, пока воркер переводит его в другую корзину (`keepSelectedLead`); опрос с интервалом по состоянию; мемоизация вычислений (`useMemo`) | Селекторов и effects в стиле Redux нет по выбору архитектуры (раздел 2) |
-| **1. Advanced Architecture** — частично | Строгие слои (раздел 2), общие типы и схемы с бэкендом | Нет lazy loading маршрутов, нет feature-модулей в стиле FSD |
+| **1. Advanced Architecture** — частично | Строгие слои (раздел 2), общие типы и схемы с бэкендом | Нет lazy loading маршрутов; слой API разделён на транспорт и модули по разделам (REV-246), но компоненты и хуки ещё не собраны в feature-модули в стиле FSD |
 | **3. Performance** | Опрос вместо перезагрузки страниц; кэш React Query | Один бандл 1,48 МБ (450 КБ gzip), без code splitting; `React.memo` не используется; Lighthouse не замерялся |
 
 ## 13. Соответствие требованиям
@@ -258,7 +258,7 @@ flowchart LR
 | 7 | Маршрутизация (3–4+ маршрута) | Есть | 9 маршрутов, охрана по входу и роли |
 | 8 | Локальное + глобальное состояние | Есть | `useState`, 6 сторов Zustand, React Query |
 | 9 | Ясная структура проекта | Есть | Раздел 3 |
-| 10 | Реальный API, типы, централизованные запросы, ошибки и загрузка | Есть | `api/client.ts`, `Serialized<T>`, `ApiError` |
+| 10 | Реальный API, типы, централизованные запросы, ошибки и загрузка | Есть | `api/http.ts` и модули разделов в `api/`, `Serialized<T>`, `ApiError` |
 | 11 | Сборщик | Есть | Vite 6 |
 | 12 | Переиспользуемые и layout-компоненты, UI-библиотека | Есть | `Layout`, `TopBar`, `IconRail`, MUI v6 |
 | 13 | Формы, валидация, таблицы, фильтр/поиск/сортировка | Есть | Раздел 7 |
