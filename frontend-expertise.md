@@ -188,7 +188,7 @@ flowchart LR
 | Загрузка | `Skeleton` (настройки, команда, выбор модели), `CircularProgress` / `LinearProgress` на кнопках и в списках (19 компонентов), оверлей перегенерации |
 | Пусто | Пустые состояния корзин очереди и списков |
 
-**Чего нет:** глобального `ErrorBoundary` — исключение при рендере сейчас роняет всё приложение; ошибки не логируются в консоль или сервис (раздел 13). Задача на исправление — [REV-212](https://linear.app/revamp-proect/issue/REV-212/dashboard-global-errorboundary-and-client-error-logging).
+**Ошибки рендера и логирование (REV-212):** `ErrorBoundary` (`components/ErrorBoundary.tsx`) стоит на двух уровнях: `page` вокруг всех маршрутов (`RoutedApp` в `App.tsx`, покрывает и полноэкранный предпросмотр) и `section` вокруг `Outlet` в `Layout`, поэтому при падении страницы навигация и верхняя панель продолжают работать. Экран «Что-то пошло не так» с кнопками «Перезагрузить» и «К очереди» сбрасывается при переходе на другой маршрут. Все ошибки пишет один модуль `utils/logger.ts` (`logClientError`), остальной код дашборда не может вызывать `console` (правило ESLint `no-console`). `loggedFetch` в `api/client.ts` логирует сетевые сбои и ответы 5xx (метод, путь без строки запроса, статус, код ошибки; токен и тело никогда), 4xx не логируются; `utils/globalErrorLogging.ts` ловит `error` и `unhandledrejection` вне React. Логи идут только в консоль браузера; внешний приёмник можно добавить в `logger.ts`.
 
 ## 9. Интерфейс: UI-кит, адаптивность, тема, доступность
 
@@ -264,8 +264,8 @@ flowchart LR
 | 13 | Формы, валидация, таблицы, фильтр/поиск/сортировка | Есть | Раздел 7 |
 | 14 | Адаптивная вёрстка (десктоп + мобильный) | Частично | Брейкпоинты есть (раздел 9), но мобильный вид целиком не проверялся: **до сдачи пройти все страницы на 375 px** и сделать скриншоты. Задача — [REV-214](https://linear.app/revamp-proect/issue/REV-214/dashboard-check-and-fix-the-mobile-layout-at-375-px-on-every-page) |
 | 15 | ESLint + Prettier | Есть | `eslint.config.js`, `.prettierrc`; скрипта `format` нет — стоит добавить `prettier --check` в CI |
-| 16 | Базовое логирование ошибок | **Нет** | В дашборде нет ни одного `console.error`: **добавить логирование в `authFetch` (ответы 5xx и сетевые ошибки) и в `ErrorBoundary`**. Задача — [REV-212](https://linear.app/revamp-proect/issue/REV-212/dashboard-global-errorboundary-and-client-error-logging) |
-| 17 | Глобальный обработчик ошибок (interceptor / error boundary) | Частично | Interceptor есть (`authFetch`: 401/403), **`ErrorBoundary` нет — добавить вокруг `AppRoutes`** с экраном «Что-то пошло не так». Задача — [REV-212](https://linear.app/revamp-proect/issue/REV-212/dashboard-global-errorboundary-and-client-error-logging) |
+| 16 | Базовое логирование ошибок | Есть | `utils/logger.ts` (единственный вызов `console.error`, ESLint `no-console`), `loggedFetch` (5xx и сетевые ошибки), `ErrorBoundary`, `utils/globalErrorLogging.ts` (REV-212) |
+| 17 | Глобальный обработчик ошибок (interceptor / error boundary) | Есть | Interceptor `authFetch` (401/403) поверх `loggedFetch`; `ErrorBoundary` уровня `page` вокруг маршрутов и `section` внутри `Layout` (REV-212) |
 | 18 | Понятные сообщения (toast/snackbar/dialog) | Есть | `Alert`, `Snackbar` у действий |
 | 19 | Корректная обработка 401/403/404/500 | Есть | Раздел 8 |
 | 20 | Skeleton / загрузка для всех асинхронных операций | Частично | Индикаторы есть в 19 компонентах; стоит пройтись по каждому запросу и убедиться, что пустой экран при загрузке нигде не виден |
