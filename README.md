@@ -116,7 +116,7 @@ flowchart LR
 ├── apps/
 │   ├── api/             # Express.js REST API Gateway (Node.js + TypeScript)
 │   ├── workers/         # Фоновые воркеры BullMQ (Playwright, AI, Deploy, Email)
-│   └── dashboard/       # Рабочее место оператора (React 18+, Vite, MUI v6, DataGrid)
+│   └── dashboard/       # Рабочее место оператора (React 18+, Vite, MUI v9, DataGrid)
 ├── packages/
 │   ├── shared-types/    # Общие TypeScript интерфейсы, DTO и имена очередей
 │   ├── validation/      # Общие Zod-схемы для валидации данных
@@ -141,7 +141,7 @@ flowchart LR
 | **Краулинг & Метрики** | Playwright Chromium, `@axe-core/playwright`, Core Web Vitals, Sharp, happy-dom |
 | **Поиск бизнесов** | OpenStreetMap Nominatim + Overpass, Google Places API (New) |
 | **AI & LLM** | Anthropic (Claude Opus 5 / Sonnet 5 / Haiku 4.5), OpenAI GPT-4o / GPT-4o-mini, Google Gemini 1.5, локальный Claude Code CLI |
-| **Фронтенд дашборда** | React 18+, Vite, Material UI (MUI v6), `@mui/x-data-grid`, TanStack Query v5, Zustand, i18next |
+| **Фронтенд дашборда** | React 18+, Vite, Material UI (MUI v9), `@mui/x-data-grid`, TanStack Query v5, Zustand, i18next |
 | **Сгенерированный MVP** | Один HTML5-документ со встроенным CSS, который пишет модель (переменные темы `--rv-*`, Google Fonts), форма записи и Vanilla JS Tracker от кода |
 | **Хранилище & Хостинг** | MinIO (локально), Cloudflare R2 / AWS S3, Cloudflare Pages |
 | **Email-инфраструктура** | Отправитель студии и имитированная доставка в outbox (REV-221); ящик студии (Gmail OAuth / SMTP) — будущая работа. DNS MX Validator |

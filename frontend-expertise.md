@@ -6,7 +6,7 @@
 
 ## 1. Репозиторий и запуск
 
-Фронтенд — пакет `apps/dashboard` монорепозитория [yurykurouski/revamp-dev](https://github.com/yurykurouski/revamp-dev) (публичный). Это SPA на React 18 + TypeScript, собранная Vite, с Material UI v6. Работает с REST API `apps/api` (раздел 6).
+Фронтенд — пакет `apps/dashboard` монорепозитория [yurykurouski/revamp-dev](https://github.com/yurykurouski/revamp-dev) (публичный). Это SPA на React 18 + TypeScript, собранная Vite, с Material UI v9. Работает с REST API `apps/api` (раздел 6).
 
 ```bash
 npm run setup          # один раз: зависимости, .env, MongoDB/Redis/MinIO
@@ -196,7 +196,7 @@ flowchart LR
 
 ## 9. Интерфейс: UI-кит, адаптивность, тема, доступность
 
-* **UI-кит:** Material UI v6 + собственные компоненты поверх него (`ScoreChip`, `KeyCaps`, `FloatingToolsPanel`, `RevampLogo`), MUI X DataGrid, иконки `lucide-react` и `@mui/icons-material`.
+* **UI-кит:** Material UI v9 (с REV-249; раньше v6) + собственные компоненты поверх него (`ScoreChip`, `KeyCaps`, `FloatingToolsPanel`, `RevampLogo`), MUI X DataGrid, иконки `lucide-react` и `@mui/icons-material`.
 * **Адаптивность:** брейкпоинты MUI в `sx` — очередь ревью перестраивается из двух колонок (`lg`) в одну, панель Discovery занимает всю ширину на `xs`, поиск растягивается, редактор письма и аудит складываются в одну колонку.
 * **Тема:** светлая и тёмная схема (`useThemeStore`, токены `TOKENS` в `theme/theme.ts`); `theme.spec.ts` проверяет, что пары цветов проходят WCAG AA.
 * **Доступность:** `aria-*` в 26 компонентах, `aria-keyshortcuts` из реестра горячих клавиш; 14 шорткатов в одном реестре `SHORTCUTS` с проверкой конфликтов и подсказкой `?`.
@@ -230,7 +230,7 @@ flowchart LR
 | --- | --- | --- |
 | **React 18 + TypeScript** | Типы общие с API и воркерами (`@revamp/shared-types`, Zod-схемы `@revamp/validation` переиспользуются в формах) — один язык на всё | Angular: модули и DI тяжелее для одного разработчика; Vue: меньше готовых компонентов уровня DataGrid |
 | **Vite** | Мгновенный dev-сервер, сборка за ~5 с, алиасы на исходники общих пакетов | CRA устарел, Webpack требует ручной настройки |
-| **Material UI v6 + MUI X** | Готовые доступные компоненты, DataGrid, система тем со светлой/тёмной схемой и токенами | Ant Design: тяжелее кастомизировать тему; Tailwind: пришлось бы писать доступные компоненты самому |
+| **Material UI v9 + MUI X v9** | Готовые доступные компоненты, DataGrid, система тем со светлой/тёмной схемой и токенами | Ant Design: тяжелее кастомизировать тему; Tailwind: пришлось бы писать доступные компоненты самому |
 | **TanStack React Query** | Данные меняют воркеры в фоне: нужен кэш с опросом и инвалидацией | Redux Toolkit Query: тянет Redux целиком ради того же |
 | **Zustand** | Небольшое клиентское состояние без провайдеров и boilerplate | Redux Toolkit: избыточен при 6 маленьких сторах; Context: перерисовывает всё дерево |
 | **React Router 7** | Вложенные маршруты, охрана через `<Outlet>` | TanStack Router: моложе, меньше примеров |
@@ -245,7 +245,7 @@ flowchart LR
 | **4. Advanced UI/UX** — основное | Светлая/тёмная тема с проверкой контраста WCAG AA в тестах; собственные компоненты поверх MUI; ARIA, горячие клавиши с реестром и подсказкой, `aria-keyshortcuts`; анимации переходов MUI (`Fade`, `Collapse`, `Slide`); 5 языков; KPI-счётчики воронки | Графиков (charts) нет — счётчики только числами |
 | **2. Advanced State Management** — частично | Разделение серверного (React Query) и клиентского (Zustand) состояния; цепочки асинхронных операций: правка MVP ждёт воркер до 420 с, очередь ревью удерживает выбранный лид, пока воркер переводит его в другую корзину (`keepSelectedLead`); опрос с интервалом по состоянию; мемоизация вычислений (`useMemo`) | Селекторов и effects в стиле Redux нет по выбору архитектуры (раздел 2) |
 | **1. Advanced Architecture** — частично | Строгие слои (раздел 2), общие типы и схемы с бэкендом | Нет lazy loading маршрутов; слой API разделён на транспорт и модули по разделам (REV-246), логика крупных экранов вынесена в хуки сценариев, а их части — в папки разделов `components/queue`, `discovery`, `kanban` (REV-247); полной структуры FSD нет |
-| **3. Performance** | Опрос вместо перезагрузки страниц; кэш React Query | Один бандл 1,48 МБ (450 КБ gzip), без code splitting; `React.memo` не используется; Lighthouse не замерялся |
+| **3. Performance** | Опрос вместо перезагрузки страниц; кэш React Query | Один бандл 1,77 МБ (542 КБ gzip, замер 29.11.2026 после перехода на MUI v9, REV-249; на v6 было 1,63 МБ / 496 КБ), без code splitting; `React.memo` не используется; Lighthouse не замерялся |
 
 ## 13. Соответствие требованиям
 
@@ -264,7 +264,7 @@ flowchart LR
 | 9 | Ясная структура проекта | Есть | Раздел 3 |
 | 10 | Реальный API, типы, централизованные запросы, ошибки и загрузка | Есть | `api/http.ts` и модули разделов в `api/`, `Serialized<T>`, `ApiError` |
 | 11 | Сборщик | Есть | Vite 6 |
-| 12 | Переиспользуемые и layout-компоненты, UI-библиотека | Есть | `Layout`, `TopBar`, `IconRail`, MUI v6 |
+| 12 | Переиспользуемые и layout-компоненты, UI-библиотека | Есть | `Layout`, `TopBar`, `IconRail`, MUI v9 |
 | 13 | Формы, валидация, таблицы, фильтр/поиск/сортировка | Есть | Раздел 7 |
 | 14 | Адаптивная вёрстка (десктоп + мобильный) | Частично | Брейкпоинты есть (раздел 9), но мобильный вид целиком не проверялся: **до сдачи пройти все страницы на 375 px** и сделать скриншоты. Задача — [REV-214](https://linear.app/revamp-proect/issue/REV-214/dashboard-check-and-fix-the-mobile-layout-at-375-px-on-every-page) |
 | 15 | ESLint + Prettier | Есть | `eslint.config.js`, `.prettierrc`; скрипта `format` нет — стоит добавить `prettier --check` в CI |

@@ -30,7 +30,7 @@ flowchart LR
 graph TB
     subgraph Frontend [Клиентская часть - React Dashboard]
         UI[React 18/19 + Vite]
-        MUI[Material UI v6]
+        MUI[Material UI v9]
         Router[React Router 6]
         Query[TanStack React Query]
         State[Zustand Store]
@@ -89,7 +89,7 @@ graph TB
 * **Headless Browser & Аудит:** Playwright (Chromium), `@axe-core/playwright`, замеры Core Web Vitals в браузере, `happy-dom` для разбора HTML сгенерированного MVP.
 * **Поиск бизнесов (Discovery):** OpenStreetMap (Nominatim + Overpass, без ключа, ODbL) и Google Places API (New) Text Search (по ключу).
 * **AI & LLM:** единый `LlmClient` для Anthropic, OpenAI, Gemini и локального Claude Code CLI; каталог провайдеров и моделей — в `@revamp/shared-types` (`LLM_PROVIDER_CATALOG`). Оператор выбирает провайдера и модель для каждой генерации MVP. Страницу MVP (HTML и CSS) пишет модель, но контакты подставляет, ответ проверяет и неподтвержденные факты помечает код (REV-135); метрики и контакты LLM не вычисляет.
-* **Фронтенд:** React (v18+), TypeScript, Vite, Material UI (MUI v6), TanStack Query, Zustand, i18next (en, ru, be, pl, lt).
+* **Фронтенд:** React (v18+), TypeScript, Vite, Material UI (MUI v9), TanStack Query, Zustand, i18next (en, ru, be, pl, lt).
 * **Email & Deliverability:** каждая студия пишет от своего отправителя (имя и адрес задает владелец в настройках, US18, REV-221); платформа от своего имени не пишет (BA 2.4, US17 — Won't). Доставка в дипломной сборке **имитируется**: воркер проходит все проверки реальной отправки (HITL, студия, захват кампании, DNS-проверка MX), собирает итоговое письмо (заголовки отписки, футер, пиксель отслеживания) и сохраняет его в `EmailCampaign.outbox` с `deliveryMode: 'SIMULATED'`; наружу ничего не уходит. Подключение реального ящика студии (Gmail OAuth или SMTP) — будущая работа.
 * **Хостинг MVP-демо:** AWS S3 / Cloudflare R2 + CloudFront / Wildcard-поддомены (`*.preview.revampsaas.io`).
 * **CI/CD (REV-177):** GitHub Actions (`.github/workflows/ci.yml`). Задача `Gates` на каждый PR, push в `main` и ручной запуск выполняет те же проверки, что и локально (`build:packages`, `typecheck`, `lint`, `test`, `build`); ее имя — обязательная проверка защиты ветки `main`. Задача `Deploy` идет только из `main` после `Gates`: собирает production-образы Docker, затем по SSH переводит сервер на проверенный коммит (`git merge --ff-only`) и запускает `deploy/deploy.sh`. Секреты (`DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`) и переменные (`DEPLOY_PATH`, `DEPLOY_PORT`) хранятся в окружении `production` на GitHub; `.env.production` остается на сервере.

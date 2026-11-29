@@ -46,7 +46,7 @@
 ├── apps/
 │   ├── api/             # Express.js REST API Gateway (Node.js + TypeScript)
 │   ├── workers/         # BullMQ фоновые воркеры (Playwright, AI, Deploy, Mail)
-│   └── dashboard/       # Фронтенд оператора (React 18+, Material UI v6, Vite)
+│   └── dashboard/       # Фронтенд оператора (React 18+, Material UI v9, Vite)
 ├── packages/
 │   ├── shared-types/    # Общие TypeScript интерфейсы и DTO
 │   └── validation/      # Общие схемы Zod для фронтенда и бэкенда
@@ -67,7 +67,7 @@
 * **Обработка ошибок:** Никогда не глушите ошибки пустым `catch {}`. Используйте глобальный обработчик `ErrorHandlerMiddleware` и `AppError(statusCode, code, message, details?)` с кодом из `API_ERROR_CODES` (`@revamp/shared-types`). Маршруты не пишут JSON ошибок сами: единый формат `{ success: false, error: { code, message, details? } }` формирует только `errorHandler` (REV-63).
 
 ### 3.3. Правила написания фронтенда (`apps/dashboard`)
-* **Стек:** React (v18+), TypeScript, Material UI (MUI v6), `@mui/x-data-grid`, TanStack Query (v5), Zustand.
+* **Стек:** React (v18+), TypeScript, Material UI (MUI v9), `@mui/x-data-grid`, TanStack Query (v5), Zustand.
 * **Стилизация:** Используйте только тему MUI (`theme.palette`, `sx={{ ... }}`) или `styled` из `@mui/material/styles`. Никаких инлайн-стилей `style={{ ... }}` и хаотичных CSS-файлов.
 * **Управление состоянием:**
   - Серверные данные (списки лидов, аудиты) — строго через `useQuery` и `useMutation` из TanStack Query.
