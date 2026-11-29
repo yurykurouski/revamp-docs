@@ -253,7 +253,7 @@ $$\text{Total Score} = 0.35 \times S_{\text{Design/UX}} + 0.25 \times S_{\text{P
 
 Каждый критерий нормализуется от 0 до 100. **Частичная оценка (REV-100):** если детерминированное измерение не удалось (производительность, доступность или стандарты), его критерий не заполняется ни нулём, ни подставным значением, а исключается из формулы; веса оставшихся критериев масштабируются до суммы 1 (например, без производительности: $\text{Total} = (0.35 S_{D} + 0.20 S_{A} + 0.20 S_{S}) / 0.75$). Причина сохраняется в `Audit.measurementErrors`, дашборд показывает её на шаге «Аудит», а письмо не упоминает неизмеренную метрику. Шаблонная критика дизайна (сбой Vision-модели) тоже считается неизмеренным критерием `design` (REV-101); если не измерен ни один критерий, аудит завершается ошибкой.
 
-**Платформенный аудит (REV-232).** Администратор платформы может измерить сайт бизнеса, которого ещё не добавила ни одна студия (`POST /admin/platform-audits`, §5.6). Это та же детерминированная проверка в той же `audit-queue`, но под именем задачи `platform-audit` и без лида: документ `Audit` создаётся без `leadId`, а лид не создаётся и не двигается; генерация MVP не ставится. Позже Add lead студии на этот сайт берёт `COMPLETED` платформенный аудит: лид создаётся сразу в `AUDITED`, второго аудита нет (§4, п. 6). Воркер пишет только `Audit` и события `token_usage` без студии (`metadata.auditId`, `metadata.businessId`). Аудит в `QUEUED` или `PROCESSING` старше 30 минут считается мёртвым: следующий запрос администратора помечает его `FAILED` и ставит новый.
+**Платформенный аудит (REV-232).** Администратор платформы может измерить сайт бизнеса, которого ещё не добавила ни одна студия (`POST /admin/platform-audits`, §5.6). Это та же детерминированная проверка в той же `audit-queue`, но под именем задачи `platform-audit` и без лида: документ `Audit` создаётся без `leadId`, а лид не создаётся и не двигается; генерация MVP не ставится. Позже Add lead студии на этот сайт берёт `COMPLETED` платформенный аудит: лид создаётся сразу в `AUDITED`, второго аудита нет (§4, п. 6). Исключение (REV-237): у бизнеса невыпущенный лот (`DRAFT` или `OPEN` с `releaseAt` в будущем) — лид получает собственный аудит, чтобы ничто не выдало, что бизнес проверен до выпуска. Воркер пишет только `Audit` и события `token_usage` без студии (`metadata.auditId`, `metadata.businessId`). Аудит в `QUEUED` или `PROCESSING` старше 30 минут считается мёртвым: следующий запрос администратора помечает его `FAILED` и ставит новый.
 
 При оценке ниже 60 система генерирует конкретные продающие тезисы для холодного письма (например: *"Ваш мобильный сайт теряет до 45% клиентов из-за медленного LCP 4.8s и нечитаемого шрифта на смартфонах"*).
 
@@ -1015,6 +1015,27 @@ interface ILedgerEntryDocument {   // только добавление
 * Журнал: хуки Mongoose запрещают обновление и удаление, писатель один — `appendLedgerEntry`; статический тест проверяет вызовы. Индексы: уникальные `lotreservations.{ lotId }` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId`, частичный `ledgerentries.{ reservationId, type }` для однократных типов.
 * Add lead студии на бизнес с лотом `RESERVED` отвечает `409 CONTACT_RIGHT_HELD` до конца удержания, как при любом удержании (REV-232 оставлял `RESERVED` нетронутым). Отказ бизнеса от писем снимает и `RESERVED` лот; ожидающее удержание остаётся, а пришедшая оплата возвращается (`opted_out`).
 
+#### 6e. `platformscans` — сканирования платформы (REV-237, эпик E3)
+```typescript
+interface IPlatformScanDocument {
+  _id: Types.ObjectId;
+  niche: NicheType;
+  city: string;                 // для показа
+  cityKey: string;              // normalizeCityKey(city)
+  trigger: 'demand' | 'admin';
+  requestedBy?: Types.ObjectId; // администратор (trigger: admin)
+  demandStudios?: number;       // сколько разных студий хотели область (trigger: demand)
+  status: 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED';
+  counts: { found: number; eligible: number; audited: number; skipped: number; lots: number };
+  error?: string;
+  startedAt?: Date; finishedAt?: Date;
+}
+```
+* Сканирование принадлежит платформе: `tenantId` нет, студия его не видит. Переходы — `SCAN_TRANSITIONS` (`@revamp/validation`): `QUEUED` → `RUNNING` / `FAILED`; `RUNNING` → `DONE` / `FAILED`. Записи — сравнение-и-замена по статусу, счётчики добавляются через `$inc`.
+* Индексы: частичный уникальный `{ niche, cityKey }` при `status` `QUEUED` / `RUNNING` (одно активное на область), `{ niche, cityKey, createdAt: -1 }` (окно повтора), `{ status, createdAt: -1 }`.
+* `requestScan` (`@revamp/db`): `SCAN_ALREADY_ACTIVE` (индекс), `SCAN_TOO_RECENT` (сканирование области, не провалившееся, моложе `SCAN_REPEAT_DAYS`; сканирование по спросу также ждёт `SCAN_FAILED_BACKOFF_HOURS` после неудачи по своим причинам); администратор обходит только окна. Активное сканирование, не обновлявшееся `SCAN_STALE_MINUTES`, помечается `FAILED` при следующем запросе области.
+* Лот из сканирования открывается в слот выпуска (`nextReleaseTimes`, `LOT_RELEASE_HOURS_UTC`, `LOT_RELEASE_MIN_LEAD_MINUTES`); k-группы листинга разбиваются по городу в нижнем регистре.
+
 #### 7. `organizations`, `users`, `memberships` (REV-206)
 ```typescript
 interface IOrganization { _id: Types.ObjectId; name: string;              // ≤ 100 знаков
@@ -1127,6 +1148,9 @@ interface IInvitation {                      // REV-207
 | `404` | `RESERVATION_NOT_FOUND` | `GET /reservations/:id`, `POST /reservations/:id/cancel`: удержания нет или оно другой студии (REV-234) |
 | `409` | `RESERVATION_NOT_PENDING` | `POST /reservations/:id/cancel`: удержание уже не ожидает оплаты (REV-234) |
 | `400` | `INVALID_WEBHOOK_SIGNATURE` | `POST /payments/webhook`: подпись `Stripe-Signature` отсутствует или не сходится с телом (REV-234) |
+| `409` | `SCAN_ALREADY_ACTIVE` | `POST /admin/scans`: у этой ниши и города уже есть сканирование в `QUEUED` или `RUNNING` (REV-237) |
+| `409` | `SCAN_TOO_RECENT` | Сканирование области было недавно (`details.availableAt`). Окно повтора действует только для запуска по спросу, и тот пропускается молча; у `POST /admin/scans` окна нет, поэтому клиент API этот код сейчас не получает (REV-237) |
+| `400` | `RELEASE_TIME_NOT_ALLOWED` | `POST /admin/lots/:id/open`: `releaseAt` не равен слоту выпуска или в прошлом (REV-237) |
 | `404` | `OUTBOX_NOT_FOUND` | `GET /outreach/:id/outbox`: для лида не записано ни одного письма (REV-221) |
 | `504` | `EMAIL_TEST_TIMEOUT` | `POST /outreach/:id/test`: воркеры не ответили за 30 с |
 | `502` | `EMAIL_SEND_FAILED` | `POST /outreach/:id/test`: воркер не смог собрать тестовое письмо |
@@ -1219,7 +1243,7 @@ interface IInvitation {                      // REV-207
 | `POST` | `/admin/platform-audits` | Измерить сайт без лида. Бизнес находится или создаётся по домену. `201 { auditId, businessId, status, queued: true }` — задача `platform-audit` поставлена; `200` с `queued: false` — вернулся готовый `COMPLETED`-аудит или ещё идущий свежий; `503 AUDIT_QUEUE_UNAVAILABLE` (аудит помечен `FAILED`, `details.auditId`) | `CreatePlatformAuditSchema`: `{ url, businessName, niche, city }` |
 | `GET` | `/admin/platform-audits/:id` | `{ auditId, businessId, status, scores, measurementErrors, completedAt, errorMessage? }`; `404 PLATFORM_AUDIT_NOT_FOUND` (и для аудита лида студии) | — |
 | `POST` | `/admin/lots` | Лот `DRAFT` из самого нового `COMPLETED`-аудита бизнеса: `201` с лотом. `409 NO_COMPLETED_PLATFORM_AUDIT`, `LOT_NOT_PRICEABLE`, `LOT_NOT_ELIGIBLE`, `LOT_ALREADY_LIVE` | `CreateLotSchema`: `{ businessId }` |
-| `POST` | `/admin/lots/:id/open` | `DRAFT` → `OPEN`; `releaseAt` по умолчанию сейчас. `200` с лотом; `404 LOT_NOT_FOUND`; `409 LOT_TRANSITION_NOT_ALLOWED`, `LOT_NOT_ELIGIBLE` (бизнес отказался или взят студией после создания лота) | `OpenLotSchema`: `{ releaseAt?: ISO-дата }` |
+| `POST` | `/admin/lots/:id/open` | `DRAFT` → `OPEN`; `releaseAt` — слот выпуска (REV-237: фиксированный час UTC, не в прошлом, иначе `400 RELEASE_TIME_NOT_ALLOWED`), по умолчанию ближайший слот. `200` с лотом; `404 LOT_NOT_FOUND`; `409 LOT_TRANSITION_NOT_ALLOWED`, `LOT_NOT_ELIGIBLE` (бизнес отказался или взят студией после создания лота) | `OpenLotSchema`: `{ releaseAt?: ISO-дата }` |
 | `POST` | `/admin/lots/:id/withdraw` | Любой живой лот → `WITHDRAWN`, `withdrawReason: admin`. `200` с лотом; `404 LOT_NOT_FOUND`; `409 LOT_TRANSITION_NOT_ALLOWED` | — |
 | `GET` | `/admin/lots` | Лоты, новые первыми: `200 { data: ILot[], pagination: { page, limit, total, totalPages } }` | `AdminLotsQuerySchema`: `status?`, `page` (≥ 1, по умолчанию 1), `limit` (1–100, по умолчанию 20) |
 
@@ -1311,6 +1335,52 @@ sequenceDiagram
         API->>DB: REFUNDING → REFUNDED, запись REFUND_SUCCEEDED
         Note over API,S: refund.failed пишет REFUND_FAILED, удержание остаётся REFUNDING; автоматического повтора пока нет (REV-241)
     end
+```
+
+### 5.10. Сканирование по спросу и слоты выпуска (`/admin/scans`, `/lots/releases`)
+Сканирования (REV-237) запускают интересы студий или администратор платформы; лоты открываются в опубликованные слоты.
+
+| Метод | Эндпоинт | Описание | Body / Параметры |
+|---|---|---|---|
+| `GET` | `/lots/releases` | Каждый участник студии (читает и `viewer`), без лимита запросов: `200 { data: { hoursUtc: number[], next: ISO-даты[] } }` — часы выпуска (по умолчанию 9 и 17 UTC) и ближайшие 6 слотов | — |
+| `POST` | `/admin/scans` | **Только администратор платформы.** Сканировать нишу и город сразу, без порога спроса: `201` со сканированием `QUEUED`. `409 SCAN_ALREADY_ACTIVE`; `503 AUDIT_QUEUE_UNAVAILABLE` (задача не поставлена, сканирование `FAILED`, область свободна, `details.scanId`) | `CreateScanSchema` (строгая): `{ niche, city }` |
+| `GET` | `/admin/scans` | Сканирования, новые первыми: `200 { data: PlatformScan[], pagination: { page, limit, total, totalPages } }` | `AdminScansQuerySchema`: `status?`, `page`, `limit` (1–100, по умолчанию 20) |
+
+Запуск по спросу в API нет: он происходит в фоне после `POST /interests` (§5.8) и никак не отражается в ответе студии. `SCAN_TOO_RECENT` внутри платформы только пропускает сканирование по спросу; администратор окно повтора обходит.
+
+**Сканирование (последовательность).**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor St as Студия
+    participant API as API Gateway
+    participant DB as MongoDB
+    participant Q as discovery-queue
+    participant W as Discovery Worker
+    participant A as audit-queue
+    participant AW as Audit Worker
+
+    St->>API: POST /interests { niche, city }
+    API->>DB: Сохранить интерес
+    API-->>St: 201 (ответ не зависит от сканирования)
+    API->>DB: Фон: сколько разных студий хотят нишу и cityKey
+    alt Порог (3) набран, области нет активного сканирования и окна повтора
+        API->>DB: requestScan: PlatformScan QUEUED (уникальный индекс на активное)
+        API->>Q: platform-scan { scanId }
+        Q->>W: processPlatformScan: QUEUED → RUNNING
+        W->>W: runDiscovery, кандидаты new с предоценкой good / maybe, не больше 10
+        loop Бизнес
+            W->>DB: Пропуск: отказ, удержание, охлаждение, живой лот, demo-seed
+            W->>DB: createPlatformAudit (или готовый COMPLETED-аудит)
+            W->>A: platform-audit { scanId } (одна попытка)
+        end
+        W->>DB: Сканирование DONE со счётчиками
+        A->>AW: platform-audit
+        AW->>DB: Audit COMPLETED, createScanLot: цена по аудиту, лот DRAFT → OPEN
+        Note over AW,DB: releaseAt = ближайший слот UTC (9, 17), не раньше чем через 60 минут
+    end
+    Note over St,API: До слота лот не виден в GET /lots и не покупается; GET /lots/releases публикует слоты
 ```
 
 ---
@@ -1413,9 +1483,11 @@ graph LR
    * Повторная проверка сайта (REV-235, задача `verify-purchase` на той же очереди): `jobId` = `verify-<reservationId>`, 4 попытки, экспоненциальная задержка от 60 с (около 1, 2 и 4 минут между попытками); ставит её вебхук (`payment_intent.succeeded`) или подмёт. Воркер проверяет `tenantId`, не `PAID`-удержание не меняет (идемпотентно), затем один раз загружает главную страницу и читает признаки возраста из HTML (без браузера и без модели). Действителен → выдача права (`completeLotPurchase` из `PAID`); недействителен → `markReservationInvalid` и возврат; сбой самой проверки на последней попытке → возврат `verification_failed` и лот снова `OPEN`.
    * Подмёт: `upsertJobScheduler` с постоянным id `lot-reservation-sweep` создаёт одну повторяющуюся задачу `sweep` каждые 60 с, она истекает просроченные `PENDING` теми же функциями (без студии), поэтому удержание, потерянное при сбое постановки или трёх неудачных попытках, истекает не позже чем через минуту. Перед добавлением задачи с тем же id старая неудачная или завершённая удаляется (BullMQ игнорирует добавление с существующим id). Подмёт идёт и при старте воркера: просроченные удержания истекают, остальным ставится истечение заново. Каждые 60 с работают три подмёта, у каждого свой `try/catch`, поэтому сбой одного не останавливает остальные: (а) просроченные `PENDING` истекают, (б) `PAID`-удержания, у которых пропала задача `verify-purchase`, ставятся в очередь заново (считаются только реально добавленные задачи), (в) `REFUNDING`-удержания без записи `REFUND_CREATED` получают возврат повторно (возврат, уже принятый Stripe, только записывается).
 
----
-
-## 7. Безопасность, отказоустойчивость и соответствие нормам
+9. **`platform-scan` на `discovery-queue` (REV-237):**
+   * Задача `platform-scan` (`PLATFORM_SCAN_JOB_NAME`, данные `{ scanId }`, без `tenantId`, `jobId` = `scan-<scanId>`) ставится API и обрабатывается воркером поиска по имени (`processPlatformScan`); отдельной очереди и воркера нет, конкурентность общая с поиском студий (известное ограничение). Состояние задачи никому не показывает `GET /discovery/:jobId`.
+   * Воркер берёт сканирование `QUEUED` → `RUNNING` (повторная попытка берёт и `RUNNING`; задача, чьё сканирование уже не ждёт, ничего не делает), запускает `runDiscovery` без студии, оставляет кандидатов `new` с предоценкой `good` / `maybe`, не больше `SCAN_MAX_BUSINESSES`, и завершает сканирование со счётчиками. Сбой переводит сканирование в `FAILED` только на последней попытке, постоянная ошибка поиска — сразу; обработчик `failed` также закрывает сканирование зависшей или исчерпавшей попытки задачи.
+   * На каждый пригодный бизнес ставится одна задача `platform-audit` с `scanId` (одна попытка, значит не больше одного вызова Vision на бизнес); бизнес с `COMPLETED`-аудитом получает лот сразу. После `COMPLETED` аудита `createScanLot` делает цену (`priceFromAudit`), лот и открывает его в ближайший слот (`releaseAt`). Бизнес, которому лот не сделать, и аудит, провалившийся на последней попытке, прибавляются к `skipped`, не роняя задачу.
+   * Устаревшее сканирование (`QUEUED` / `RUNNING` дольше `SCAN_STALE_MINUTES`) закрывается как `FAILED` при следующем запросе той же области.
 
 1. **Изоляция сгенерированных MVP:**
    * Сгенерированный код размещается на отдельном домене (`*.revampdemo.com`), изолированном от основного приложения.

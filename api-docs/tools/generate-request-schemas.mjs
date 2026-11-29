@@ -30,6 +30,7 @@ const NAMES = [
   'AdminLotsQuerySchema', 'LotListingQuerySchema',
   'CreateInterestSchema', 'InterestIdParamsSchema', 'InterestDemandQuerySchema',
   'LotIdParamsSchema', 'ReservationIdParamsSchema',
+  'CreateScanSchema', 'AdminScansQuerySchema',
 ];
 
 const dropOpenObjects = (node) => {

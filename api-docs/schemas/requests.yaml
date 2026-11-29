@@ -614,3 +614,46 @@ ReservationIdParams:
       pattern: ^[a-f\d]{24}$
   required:
     - id
+CreateScan:
+  type: object
+  properties:
+    niche:
+      type: string
+      enum:
+        - dental
+        - auto
+        - legal
+        - beauty
+        - construction
+        - medical
+        - restaurant
+        - fitness
+        - real_estate
+        - other
+    city:
+      type: string
+      minLength: 1
+      maxLength: 100
+  required:
+    - niche
+    - city
+  additionalProperties: false
+AdminScansQuery:
+  type: object
+  properties:
+    status:
+      type: string
+      enum:
+        - QUEUED
+        - RUNNING
+        - DONE
+        - FAILED
+    page:
+      type: integer
+      minimum: 1
+      default: 1
+    limit:
+      type: integer
+      minimum: 1
+      maximum: 100
+      default: 20

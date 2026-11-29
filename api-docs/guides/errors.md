@@ -145,6 +145,14 @@ Two routes answer differently on purpose: `GET /health` returns its status repor
 | `PAYMENTS_NOT_CONFIGURED` | 503 | The server has no Stripe keys (also for the webhook); there is no stand-in payment |
 | `INVALID_WEBHOOK_SIGNATURE` | 400 | `POST /payments/webhook`: the `Stripe-Signature` is missing or does not match the raw body |
 
+### Scans and release slots (REV-237)
+
+| Code | HTTP | When |
+| --- | --- | --- |
+| `SCAN_ALREADY_ACTIVE` | 409 | `POST /admin/scans`: this niche and city already has a queued or running scan |
+| `SCAN_TOO_RECENT` | 409 | A scan of the area was made within the repeat window. Only the automatic demand trigger meets it (and skips quietly); an admin request has no repeat window |
+| `RELEASE_TIME_NOT_ALLOWED` | 400 | `POST /admin/lots/{id}/open`: `releaseAt` is not a release slot, or is in the past; see `GET /lots/releases` |
+
 ### Studio interests (REV-236)
 
 | Code | HTTP | When |

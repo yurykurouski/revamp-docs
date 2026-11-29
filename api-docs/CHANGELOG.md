@@ -2,6 +2,18 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.10.0] — 2026-11-29
+
+### Added
+- **Release slots (REV-237).** `GET /lots/releases` (every studio member): the fixed UTC hours lots open at (default 9 and 17) and the next 6 slots. A lot is invisible in `GET /lots` and cannot be reserved before its slot.
+- **Platform scans (REV-237).** `POST /admin/scans` (`{ niche, city }`, `201`; `409 SCAN_ALREADY_ACTIVE`; `503 AUDIT_QUEUE_UNAVAILABLE`) and `GET /admin/scans`. Scans also start by themselves when 3 distinct studios want the same niche and city; nothing about that reaches a studio. Schemas `PlatformScan`, `ReleaseSchedule`.
+- Error codes `SCAN_ALREADY_ACTIVE`, `SCAN_TOO_RECENT`, `RELEASE_TIME_NOT_ALLOWED`.
+
+### Changed
+- `POST /admin/lots/{id}/open`: `releaseAt` must be a release slot and not in the past, else `400 RELEASE_TIME_NOT_ALLOWED`; omitted it is the next slot (it was now).
+- `POST /leads` and discovery import of a business whose lot is not released yet (`DRAFT`, or `OPEN` with a future `releaseAt`) give the lead its own audit instead of reusing the platform's, so nothing shows the business was audited before release. The lot is still withdrawn.
+- `GET /lots`: the groups of the k threshold are case-insensitive by city.
+
 ## [2.9.0] — 2026-11-28
 
 ### Changed

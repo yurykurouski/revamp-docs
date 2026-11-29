@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.9.0
+  version: 2.10.0
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -1486,7 +1486,8 @@ paths:
       operationId: openLot
       summary: Offer a DRAFT lot to studios
       description: |
-        Platform administrators only. `DRAFT` to `OPEN` only; `releaseAt` defaults to now. A business that opted
+        Platform administrators only. `DRAFT` to `OPEN` only. `releaseAt` must be a release slot (a listed UTC hour, minute 0, not in the past; see
+        `GET /lots/releases`), else `400 RELEASE_TIME_NOT_ALLOWED`; it defaults to the next slot. A business that opted
         out, was claimed by a studio or is in cooldown since the lot was made answers `409 LOT_NOT_ELIGIBLE`.
       parameters:
         - $ref: '#/components/parameters/ObjectIdPath'
@@ -1568,7 +1569,7 @@ paths:
         the minute, and the price is rounded to `LOT_PRICE_STEP_CENTS`.
 
         A group of (`niche`, `city`, `band`) with fewer than `LOT_LISTING_MIN_GROUP` (3) listed lots is withheld.
-        Groups use the city as stored, so a differently written city hides the lot (fails safe).
+        Groups are case-insensitive by city (`Vilnius` and `vilnius` count together); other spelling differences, such as accents, still form separate groups, which hides the lot (fails safe).
 
         Requests are limited per studio: `LOT_LISTING_RATE_LIMIT` (30) per `LOT_LISTING_RATE_WINDOW_SECONDS` (60),
         a fixed window in Redis. The query is validated first, so a `400` uses no budget. When the limit store does
@@ -1744,6 +1745,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /lots/releases:
+    get:
+      tags: [Lots]
+      operationId: getReleaseSchedule
+      summary: When lots open
+      description: |
+        Every studio member, viewers included (REV-237); not rate limited. Lots open for every studio at once, at
+        fixed hours of the day in UTC (`LOT_RELEASE_HOURS_UTC`, default 9 and 17, minute 0). Returns the hours and the
+        next 6 slots. A lot is invisible in `GET /lots` and cannot be reserved before its slot.
+      responses:
+        '200':
+          description: The release hours and the next slots
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/ReleaseSchedule' }
+              example:
+                success: true
+                data: { hoursUtc: [9, 17], next: ['2026-11-29T17:00:00.000Z', '2026-11-30T09:00:00.000Z', '2026-11-30T17:00:00.000Z'] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
   /lots/{id}/reserve:
     post:
       tags: [Purchases]
@@ -1912,6 +1938,84 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /admin/scans:
+    post:
+      tags: [Admin]
+      operationId: requestScan
+      summary: Scan a niche and a city now
+      description: |
+        Platform administrators only (REV-237). Queues a `platform-scan` job on the discovery queue: it finds
+        businesses in the niche and city, keeps at most `SCAN_MAX_BUSINESSES` (10) with a `good` or `maybe` pre-assessment,
+        skips businesses that opted out, are held or in cooldown, have a live lot, or are demo data, audits each once
+        (a business with a completed audit is not audited again) and turns the audited ones into lots. A scan lot
+        opens at the next release slot at least `LOT_RELEASE_MIN_LEAD_MINUTES` (60) ahead.
+
+        No demand threshold is needed, and the repeat window (`SCAN_REPEAT_DAYS`) and the pause after a failed scan
+        do not apply, but only one scan of a niche and city is active at a time. Scans are also queued automatically
+        when `SCAN_DEMAND_THRESHOLD` (3) distinct studios want the same niche and city; no studio is told.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../schemas/requests.yaml#/CreateScan' }
+            example: { niche: dental, city: Vilnius }
+      responses:
+        '201':
+          description: The scan, `QUEUED`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/PlatformScan' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`SCAN_ALREADY_ACTIVE`: this niche and city already has a `QUEUED` or `RUNNING` scan'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: '`AUDIT_QUEUE_UNAVAILABLE`: the job was not queued; the scan is `FAILED` and the area is free again; `details.scanId`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    get:
+      tags: [Admin]
+      operationId: listScans
+      summary: List scans, newest first
+      description: Platform administrators only.
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [QUEUED, RUNNING, DONE, FAILED] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: A page of scans
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data, pagination]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PlatformScan' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   /track/open/{token}.gif:
     get:
@@ -2303,6 +2407,9 @@ components:
         - RESERVATION_NOT_FOUND
         - RESERVATION_NOT_PENDING
         - INVALID_WEBHOOK_SIGNATURE
+        - SCAN_ALREADY_ACTIVE
+        - SCAN_TOO_RECENT
+        - RELEASE_TIME_NOT_ALLOWED
     ErrorResponse:
       type: object
       required: [success, error]
@@ -2553,6 +2660,38 @@ components:
         withdrawnAt: { type: string, format: date-time }
         withdrawReason: { type: string, enum: [admin, claimed_by_studio, opted_out] }
         live: { type: boolean, description: 'True while the lot is `DRAFT`, `OPEN` or `RESERVED`; absent after `SOLD` or `WITHDRAWN`' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ReleaseSchedule:
+      type: object
+      description: '`IReleaseSchedule` in `@revamp/shared-types`. The fixed UTC hours lots open at and the next slots.'
+      required: [hoursUtc, next]
+      properties:
+        hoursUtc: { type: array, items: { type: integer, minimum: 0, maximum: 23 }, example: [9, 17] }
+        next: { type: array, items: { type: string, format: date-time }, description: 'The next 6 slots, ascending' }
+    PlatformScan:
+      type: object
+      description: '`IPlatformScan` in `@revamp/shared-types`. One scan of a niche and a city; platform-owned, never shown to a studio.'
+      required: [_id, niche, city, trigger, status, counts, createdAt, updatedAt]
+      properties:
+        _id: { $ref: '#/components/schemas/ObjectId' }
+        niche: { $ref: '#/components/schemas/Niche' }
+        city: { type: string, maxLength: 100 }
+        trigger: { type: string, enum: [demand, admin] }
+        demandStudios: { type: integer, minimum: 0, description: 'With `trigger: demand`: how many distinct studios wanted the area' }
+        status: { type: string, enum: [QUEUED, RUNNING, DONE, FAILED], description: '`QUEUED` to `RUNNING` or `FAILED`; `RUNNING` to `DONE` or `FAILED`' }
+        counts:
+          type: object
+          required: [found, eligible, audited, skipped, lots]
+          properties:
+            found: { type: integer, minimum: 0 }
+            eligible: { type: integer, minimum: 0 }
+            audited: { type: integer, minimum: 0, description: Platform audits queued }
+            skipped: { type: integer, minimum: 0 }
+            lots: { type: integer, minimum: 0 }
+        error: { type: string, maxLength: 500 }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     ReservationCreated:

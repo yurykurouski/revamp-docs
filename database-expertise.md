@@ -39,7 +39,7 @@
 
 ## 3. Модель данных
 
-База `revamp` содержит шестнадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236), две про покупку лота (`lotreservations`, `ledgerentries`, REV-234) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
+База `revamp` содержит семнадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236), две про покупку лота (`lotreservations`, `ledgerentries`, REV-234), одна про сканирования платформы (`platformscans`, REV-237) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
 
 | Коллекция (Mongo) | Модель | Что хранит | Почему отдельная коллекция |
 | --- | --- | --- | --- |
@@ -54,6 +54,7 @@
 | `lots` | `Lot` | Лот: цена и полоса аудита одного бизнеса, который платформа предлагает студиям (REV-232) | Принадлежит платформе, а не студии; свой жизненный цикл `DRAFT` → `OPEN` → `RESERVED` → `SOLD` / `WITHDRAWN`; не больше одного живого лота на бизнес |
 | `lotreservations` | `LotReservation` | Короткое удержание открытого лота студией, пока она платит (REV-234) | Принадлежит студии; свой жизненный цикл `PENDING` → `SUCCEEDED` / `EXPIRED` / `CANCELED` → `REFUNDING` → `REFUNDED`; не больше одного `PENDING` на лот |
 | `ledgerentries` | `LedgerEntry` | Журнал платёжных событий, только на добавление (REV-234) | Запись не меняется и не удаляется; повторное событие Stripe ничего не пишет |
+| `platformscans` | `PlatformScan` | Сканирование платформой одной ниши в одном городе: поиск бизнесов, платформенные аудиты, лоты (REV-237) | Принадлежит платформе (`tenantId` нет); свой жизненный цикл `QUEUED` → `RUNNING` → `DONE` / `FAILED`; не больше одного активного сканирования на область |
 | `interests` | `Interest` | Личный интерес студии к нише и городу (REV-236) | Принадлежит студии (`tenantId`); не даёт ни права, ни приоритета, ни лота, а платформа видит только счёт студий |
 | `organizations` | `Organization` | Студия (арендатор) | Корень аккаунтов (REV-206) |
 | `users` | `User` | Пользователь: e-mail, хэш пароля | Один аккаунт на e-mail на всю платформу, студий может быть несколько |
@@ -65,6 +66,7 @@
 - `Lead` 1 — N `Audit` (`Audit.leadId`): повторный аудит добавляет новый документ. У платформенного аудита (REV-232) `leadId` нет: его держит только `Audit.businessId`.
 - `Organization` 1 — N `LotReservation` (`LotReservation.tenantId`); `Lot` 1 — N `LotReservation` (`lotId`, `PENDING` не больше одной); `LotReservation.leadId` / `rightId` указывают на лид и право, выданные после оплаты.
 - `LotReservation` 1 — N `LedgerEntry` (`reservationId`); `LedgerEntry.lotId` и `tenantId` повторяют лот и студию.
+- `PlatformScan` принадлежит платформе и ни на что не ссылается по `_id`: область задают `niche` и `cityKey`; его задача `platform-audit` несёт `scanId`, а лоты и аудиты не хранят ссылки на сканирование.
 - `Organization` 1 — N `Interest` (`Interest.tenantId`, не больше 50 на студию); `Interest.createdBy` указывает на пользователя, добавившего интерес.
 - `Business` 1 — N `Lot` (`Lot.businessId`, живой лот не больше одного); `Lot.auditId` указывает на `COMPLETED`-аудит, по которому назначена цена.
 - `Lead` 1 — 0..1 `MvpProject` (`MvpProject.leadId`, уникальный индекс, REV-201); `MvpProject.auditId` указывает на аудит, по которому он создан.
@@ -111,7 +113,7 @@
 
 | Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
 | --- | --- | --- | --- | --- |
-| `leadId` | ObjectId → `leads` |  |  | Внешний ключ на лида, который запустил аудит. Нет у платформенного аудита (REV-232): его запросил администратор платформы для бизнеса, которого ещё не добавила ни одна студия. Позже Add lead студии берёт такой `COMPLETED`-аудит без второго |
+| `leadId` | ObjectId → `leads` |  |  | Внешний ключ на лида, который запустил аудит. Нет у платформенного аудита (REV-232): его запросил администратор платформы для бизнеса, которого ещё не добавила ни одна студия. Позже Add lead студии берёт такой `COMPLETED`-аудит без второго, но только если у бизнеса нет невыпущенного лота (REV-237): иначе лид получает собственный аудит, чтобы ничто не выдало, что бизнес проверен до выпуска |
 | `businessId` | ObjectId → `businesses` |  |  | Общий бизнес, который измерил аудит (REV-208): `COMPLETED`-аудит читают лиды всех студий этого бизнеса |
 | `status` | String (enum) |  |  | `QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`; по умолчанию `QUEUED` |
 | `scores` | вложенный объект |  |  | `total`, `design`, `accessibility`, `performance`, `standards`, каждое 0–100; `total` по умолчанию 0; неизмеренная сторона не заполняется заглушкой (REV-100) |
@@ -334,6 +336,24 @@
 | `reason` | String |  |  | Причина или пояснение, до 300 знаков |
 | `createdAt` | Date |  |  | Время записи; `updatedAt` нет |
 
+### 4.19. `platformscans` — сканирование платформой (REV-237)
+
+Платформа сканирует нишу и город, когда достаточно разных студий отметили интерес к ним (`SCAN_DEMAND_THRESHOLD`, 3) или когда запросил администратор. Поля `tenantId` нет: доступ только через маршруты `/admin`, студия сканирования не видит.
+
+| Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
+| --- | --- | --- | --- | --- |
+| `niche` | String (enum) | да |  | Те же значения, что у `businesses.niche` |
+| `city` | String | да |  | Город для показа (так, как его впервые назвали), до 100 знаков |
+| `cityKey` | String | да |  | `normalizeCityKey(city)`; по нему работают индекс одного активного сканирования и окно повтора |
+| `trigger` | String (enum) | да |  | `demand` (набрался порог спроса) или `admin` (запросил администратор платформы) |
+| `requestedBy` | ObjectId → `users` |  | косв. | Администратор, запросивший сканирование (`trigger: admin`) |
+| `demandStudios` | Number |  |  | Сколько разных студий хотели эту область в момент запуска (`trigger: demand`), не меньше 0; названий студий нет |
+| `status` | String (enum) |  |  | `QUEUED`, `RUNNING`, `DONE`, `FAILED`; по умолчанию `QUEUED`. Переходы — `SCAN_TRANSITIONS`: `QUEUED` → `RUNNING` / `FAILED`; `RUNNING` → `DONE` / `FAILED`; `DONE` и `FAILED` конечные. Каждая запись — сравнение-и-замена по статусу |
+| `counts` | вложенный объект |  |  | Счётчики, все Number, по умолчанию 0: `found` (найдено), `eligible` (подошло), `audited` (поставлено платформенных аудитов), `skipped` (пропущено), `lots` (лотов сделано) |
+| `error` | String |  |  | Причина провала, до 500 знаков |
+| `startedAt`, `finishedAt` | Date |  |  | Когда воркер взял сканирование и когда оно закончилось |
+| `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
+
 ### 4.8. `organizations` — студия
 
 | Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
@@ -381,6 +401,7 @@ erDiagram
     Audit ||--o{ Lot : "auditId"
     Organization ||--o{ Interest : "tenantId (unique с niche, cityKey)"
     Organization ||--o{ LotReservation : "tenantId"
+    PlatformScan }o--o{ Business : "niche, cityKey (область, без ссылки)"
     Lot ||--o{ LotReservation : "lotId (PENDING одна)"
     LotReservation ||--o{ LedgerEntry : "reservationId"
     Organization ||--o{ Lead : "tenantId"
@@ -436,6 +457,9 @@ erDiagram
 | `ledgerentries` | `{ stripeEventId: 1 }` | **уникальный, разреженный** | Повторное событие Stripe не пишет вторую запись |
 | `ledgerentries` | `{ reservationId: 1, type: 1 }` | **уникальный, частичный** | Для типов `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `BUSINESS_INVALID`, `REFUND_CREATED`, `REFUND_SUCCEEDED`: у удержания по одной записи каждого (повтор задачи не пишет дважды) |
 | `ledgerentries` | `{ tenantId: 1, createdAt: -1 }`, `{ reservationId: 1, createdAt: 1 }` | составные | Журнал студии, новые первыми, и история одного удержания |
+| `platformscans` | `{ niche: 1, cityKey: 1 }` с условием `status` `QUEUED` или `RUNNING` | **уникальный, частичный** | Не больше одного активного сканирования на область; второй запрос — `409 SCAN_ALREADY_ACTIVE`, в том числе при гонке |
+| `platformscans` | `{ niche: 1, cityKey: 1, createdAt: -1 }` | составной | Окно повтора: последнее сканирование области (7 дней) и пауза после неудачи (24 часа) |
+| `platformscans` | `{ status: 1, createdAt: -1 }` | составной | `GET /admin/scans` по статусу, новые первыми |
 | `interests` | `{ tenantId: 1, niche: 1, cityKey: 1 }` | **уникальный** составной | Студия не заводит один интерес дважды: повтор — E11000 → `409 INTEREST_ALREADY_EXISTS` (с `details.interestId` собственного интереса); он же обслуживает «интересы студии» (`GET /interests`) |
 | `interests` | `{ niche: 1, cityKey: 1 }` | составной | Подсчёт спроса `GET /admin/demand`: группировка по нише и городу, фильтр по нише |
 | `lots` | `{ status: 1, releaseAt: -1 }` | составной | `GET /lots` (REV-233): открытые лоты с `releaseAt <= now`, новые первыми, без просмотра всей коллекции |
@@ -461,7 +485,7 @@ erDiagram
 | --- | --- |
 | Первичный ключ | `_id` (`ObjectId`) в каждой коллекции; база создаёт уникальный индекс по нему сама |
 | Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`, `Interest.tenantId` / `createdBy`, `LotReservation.tenantId` / `lotId` / `businessId` / `auditId` / `userId` / `leadId` / `rightId`, `LedgerEntry.tenantId` / `reservationId` / `lotId`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
-| Уникальность | `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для пяти однократных типов (REV-234, REV-235), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
+| Уникальность | `platformscans.{niche, cityKey}` среди `QUEUED` и `RUNNING` (REV-237), `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для пяти однократных типов (REV-234, REV-235), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
 | Обязательность | `required` в схемах: для `Lead` — `businessName`, `originalUrl`, `domain`; для `EmailCampaign` — `leadId`, `senderEmail`, `recipientEmail`, `subject`, `bodyHtml`, `trackingToken` (полный список — в словаре) |
 | Допустимые значения | `enum` у `niche`, `source`, `status` (в трёх коллекциях), `operatorLocale`, `siteComplexity`, `eventType`, `impact` нарушения доступности, `measurementErrors.measurement` |
 | Диапазоны | `totalScore` и все `scores.*` от 0 до 100; `scrollDepthPercent` 0–100; `dwellTimeSeconds` ≥ 0; `businessName`, `city`, `ownerName` ≤ 100 знаков, `contactPhone` ≤ 30 |

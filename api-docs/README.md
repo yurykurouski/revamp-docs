@@ -36,7 +36,7 @@ api-docs/
     └── generate-request-schemas.mjs
 ```
 
-The API at a glance: 54 operations on 50 paths in 14 groups (Health, Auth, Organization, Invitations, Leads, Audits, MVP, Outreach, Discovery, Tracking, Lots, Purchases, Interests, Admin), 12 of them public. Every route registered in `apps/api/src/routes` is in the reference.
+The API at a glance: 57 operations on 52 paths in 14 groups (Health, Auth, Organization, Invitations, Leads, Audits, MVP, Outreach, Discovery, Tracking, Lots, Purchases, Interests, Admin), 12 of them public. Every route registered in `apps/api/src/routes` is in the reference.
 
 ## Viewing the reference
 
