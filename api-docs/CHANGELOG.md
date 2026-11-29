@@ -2,6 +2,14 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.12.0] — 2026-11-29
+
+### Changed
+- **The current price of a lot falls at each release slot (REV-242).** `GET /lots`: `priceCents` is now the current price of the lot (the audit price lowered by `LOT_PRICE_DECAY_PERCENT`, default 15 %, per release slot since `releaseAt`, rounded to `LOT_PRICE_STEP_CENTS`, never below the floor or one price step); no field was added. `POST /lots/{id}/reserve` charges the current price, and `amountCents` in the response and in the reservation is what was charged.
+
+### Added
+- `GET /admin/lots`: optional `currentPriceCents` on `OPEN` lots with `releaseAt` passed; `priceCents` there stays the audit price.
+
 ## [2.11.0] — 2026-11-29
 
 ### Added

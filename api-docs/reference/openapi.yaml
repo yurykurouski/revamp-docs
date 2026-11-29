@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.11.0
+  version: 2.12.0
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -2678,7 +2678,8 @@ components:
         auditId: { $ref: '#/components/schemas/ObjectId' }
         niche: { $ref: '#/components/schemas/Niche' }
         city: { type: string, maxLength: 100 }
-        priceCents: { type: integer, minimum: 0, description: In minor units of `currency` }
+        priceCents: { type: integer, minimum: 0, description: 'The audit price in minor units of `currency`, fixed when the lot is made' }
+        currentPriceCents: { type: integer, minimum: 0, description: 'Only in `GET /admin/lots`, only for `OPEN` lots with `releaseAt` passed (REV-242): the audit price lowered once per release slot since `releaseAt`' }
         currency: { type: string, example: EUR }
         band: { type: string, enum: [A, B, C, D], description: A is the strongest case for a redesign }
         need: { type: number, minimum: 0, maximum: 1 }
@@ -2792,7 +2793,7 @@ components:
         clientSecret: { type: string, description: The PaymentIntent client secret; confirm the payment with Stripe.js }
         publishableKey: { type: string, description: Stripe publishable key (when configured) }
         expiresAt: { type: string, format: date-time, description: When the reservation ends if unpaid }
-        amountCents: { type: integer, minimum: 0 }
+        amountCents: { type: integer, minimum: 0, description: 'The current price of the lot (REV-242): the amount of the PaymentIntent' }
         currency: { type: string, example: EUR }
     Reservation:
       type: object
@@ -2840,7 +2841,7 @@ components:
         niche: { $ref: '#/components/schemas/Niche' }
         city: { type: string, maxLength: 100 }
         band: { type: string, enum: [A, B, C, D] }
-        priceCents: { type: integer, minimum: 0, description: Rounded to `LOT_PRICE_STEP_CENTS` }
+        priceCents: { type: integer, minimum: 0, description: 'The current price (REV-242): the audit price lowered by `LOT_PRICE_DECAY_PERCENT` per release slot since `releaseAt`, rounded to `LOT_PRICE_STEP_CENTS`' }
         currency: { type: string, pattern: '^[A-Z]{3}$', example: EUR }
         releaseAt: { type: string, format: date-time, description: Truncated to the minute }
         signals:
