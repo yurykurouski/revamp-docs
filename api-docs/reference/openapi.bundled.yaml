@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.10.1
+  version: 2.11.0
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -2876,6 +2876,56 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /admin/simulations:
+    post:
+      tags:
+        - Admin
+      operationId: runSimulation
+      summary: Run the synthetic market simulation
+      description: |
+        Platform administrators only (REV-239). Runs the pure, seeded model that compares three lot pricing rules
+        (`audit`, the production formula; `flat`; `declining`, minus 15 % after each unsold release slot) over 16
+        scenarios (rights limit 10 or none, mean studio budget EUR 25 or 75 per slot, two value spreads, two estimate
+        noises). The same body gives a byte-identical report. It reads no database, calls no network and no model, and
+        stores nothing: **synthetic, not market data**. The sizes are bounded so a request stays under about a second.
+        Prices use the API's lot price settings; the amounts in the report are in cents of `currency`. `assumptions`
+        and `summary` are written in English.
+
+        The Markdown report is written by `npm run simulate:market` (see the Revamp-dev repository).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulationRequest'
+            example:
+              seed: 42
+              lots: 600
+              studios: 20
+              releases: 60
+      responses:
+        '200':
+          description: The simulation report
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - data
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    $ref: '#/components/schemas/SimulationReport'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /track/open/{token}.gif:
     get:
       tags:
@@ -3943,6 +3993,149 @@ components:
         updatedAt:
           type: string
           format: date-time
+    SimulationRuleMetrics:
+      type: object
+      description: '`ISimulationRuleMetrics` in `@revamp/shared-types`. Money in cents of the report''s `currency`.'
+      required:
+        - revenueCents
+        - soldCount
+        - unsoldShare
+        - buyerHHI
+        - topBuyerShare
+        - overpaidShare
+        - overpaymentCents
+        - meanSurplusCents
+        - capBoundShare
+        - thin
+      properties:
+        revenueCents:
+          type: integer
+        soldCount:
+          type: integer
+        unsoldShare:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Unsold lots over the lots whose whole listing window ends inside the horizon
+        buyerHHI:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Herfindahl index of purchase counts across studios
+        topBuyerShare:
+          type: number
+          minimum: 0
+          maximum: 1
+        overpaidShare:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Purchases priced above their realized value
+        overpaymentCents:
+          type: integer
+        meanSurplusCents:
+          type: number
+        capBoundShare:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Buying turns cut short by the rights limit rather than the price
+        thin:
+          type: boolean
+          description: Fewer than 30 sales or a single buyer; too thin to compare and left out of the summary
+    SimulationScenario:
+      type: object
+      description: '`ISimulationScenario`. One combination of the sensitivity axes; all three rules run on the same lots, studios and estimates.'
+      required:
+        - name
+        - valueSigma
+        - maskSigma
+        - rightsLimit
+        - meanBudgetCents
+        - listingCutOff
+        - results
+      properties:
+        name:
+          type: string
+        valueSigma:
+          type: number
+        maskSigma:
+          type: number
+        rightsLimit:
+          type: integer
+          nullable: true
+          description: Most contact rights a studio holds at once; null means no limit
+        meanBudgetCents:
+          type: integer
+          description: Mean studio budget per release slot
+        listingCutOff:
+          type: integer
+          description: Lots released so late that the horizon ends before their listing window; not counted as unsold
+        results:
+          type: object
+          required:
+            - audit
+            - flat
+            - declining
+          properties:
+            audit:
+              $ref: '#/components/schemas/SimulationRuleMetrics'
+            flat:
+              $ref: '#/components/schemas/SimulationRuleMetrics'
+            declining:
+              $ref: '#/components/schemas/SimulationRuleMetrics'
+    SimulationReport:
+      type: object
+      description: '`ISimulationReport` in `@revamp/shared-types`. Synthetic, not market data.'
+      required:
+        - params
+        - currency
+        - assumptions
+        - scenarios
+        - summary
+      properties:
+        params:
+          type: object
+          required:
+            - seed
+            - lots
+            - studios
+            - releases
+          properties:
+            seed:
+              type: integer
+              minimum: 0
+              maximum: 2147483647
+            lots:
+              type: integer
+              minimum: 50
+              maximum: 2000
+            studios:
+              type: integer
+              minimum: 2
+              maximum: 100
+            releases:
+              type: integer
+              minimum: 5
+              maximum: 200
+        currency:
+          type: string
+          example: EUR
+          description: ISO 4217 code of the price settings used; every amount is in cents of it
+        assumptions:
+          type: array
+          items:
+            type: string
+          description: Every assumption of the run, in English
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/SimulationScenario'
+        summary:
+          type: array
+          items:
+            type: string
+          description: One sentence per scenario naming the highest revenue and the lowest unsold and overpaid shares, in English
     ReleaseSchedule:
       type: object
       description: '`IReleaseSchedule` in `@revamp/shared-types`. The fixed UTC hours lots open at and the next slots.'
@@ -5238,6 +5431,30 @@ components:
       required:
         - niche
         - city
+      additionalProperties: false
+    SimulationRequest:
+      type: object
+      properties:
+        seed:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+          default: 42
+        lots:
+          type: integer
+          minimum: 50
+          maximum: 2000
+          default: 600
+        studios:
+          type: integer
+          minimum: 2
+          maximum: 100
+          default: 20
+        releases:
+          type: integer
+          minimum: 5
+          maximum: 200
+          default: 60
       additionalProperties: false
     MvpTrackEvent:
       type: object

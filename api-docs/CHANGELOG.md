@@ -2,6 +2,11 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.11.0] — 2026-11-29
+
+### Added
+- **Market simulation (REV-239).** `POST /admin/simulations` (platform administrators): a pure, seeded, synthetic model that compares three lot pricing rules over 16 scenarios. Optional body `{ seed, lots, studios, releases }` within bounds (seed 0 to 2147483647, lots 50-2000, studios 2-100, releases 5-200; defaults 42, 600, 20, 60); the same body gives the same report. The response is a `SimulationReport` (currency, per-scenario `rightsLimit`, `meanBudgetCents` and `listingCutOff`, per-rule metrics with `capBoundShare` and `thin`, English assumptions and summary). Nothing is stored; no database, network or model is used. Schemas `SimulationReport`, `SimulationScenario`, `SimulationRuleMetrics`.
+
 ## [2.10.1] — 2026-11-29
 
 ### Changed

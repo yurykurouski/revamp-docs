@@ -657,3 +657,27 @@ AdminScansQuery:
       minimum: 1
       maximum: 100
       default: 20
+SimulationRequest:
+  type: object
+  properties:
+    seed:
+      type: integer
+      minimum: 0
+      maximum: 2147483647
+      default: 42
+    lots:
+      type: integer
+      minimum: 50
+      maximum: 2000
+      default: 600
+    studios:
+      type: integer
+      minimum: 2
+      maximum: 100
+      default: 20
+    releases:
+      type: integer
+      minimum: 5
+      maximum: 200
+      default: 60
+  additionalProperties: false
