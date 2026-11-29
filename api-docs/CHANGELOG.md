@@ -2,6 +2,12 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.10.1] — 2026-11-29
+
+### Changed
+- **PaymentIntents are cards only (REV-238).** `POST /lots/{id}/reserve` creates the PaymentIntent with `allowed_payment_method_types: ['card']`, so a redirect-based payment method can no longer be chosen and the dashboard's payment dialog needs no return URL. No request or response shape changed.
+- `GET /auth/me` returns `platformAdmin` as before; the dashboard now reads it to show the Admin page (`/admin`) only to platform administrators. The API is otherwise unchanged by the new Market and Admin pages.
+
 ## [2.10.0] — 2026-11-29
 
 ### Added

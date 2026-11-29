@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.10.0
+  version: 2.10.1
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -1778,7 +1778,8 @@ paths:
       description: |
         Owner and operator (a viewer gets `403`). In one transaction the lot moves `OPEN` to `RESERVED` and a
         `PENDING` reservation is made for `LOT_RESERVATION_MINUTES` (10). A Stripe PaymentIntent is created with the
-        idempotency key `reserve-<reservationId>`. The **client secret is returned once** and is never stored or
+        idempotency key `reserve-<reservationId>`; it accepts cards only (`allowed_payment_method_types: ['card']`, REV-238),
+        which do 3-D Secure in Stripe's own window, so no return URL is needed. The **client secret is returned once** and is never stored or
         logged; confirm the payment in the browser with Stripe.js and the `publishableKey`. The right to contact the
         business is granted only by the signed webhook, never by this call. Without Stripe keys the route answers
         `503 PAYMENTS_NOT_CONFIGURED` and writes nothing. If Stripe fails, the reservation is canceled and the
