@@ -273,10 +273,9 @@ flowchart LR
 | 22 | Integration/e2e тесты (1–2) | Частично | Интеграционные тесты страниц с настоящим роутером есть (`ReviewQueuePage.spec.ts`, `AppShell.spec.ts`); **браузерного e2e нет — добавить 1–2 сценария Playwright** (вход → очередь → открыть лид), Playwright уже стоит в монорепозитории. Задача — [REV-213](https://linear.app/revamp-proect/issue/REV-213/dashboard-browser-e2e-tests-with-playwright-for-sign-in-and-lead) |
 | 23 | Нет инлайн-стилей без причины, одного компонента на всё, секретов в коде, необработанных ошибок API, `any` без причины | Есть | Три `style` с вычисляемыми значениями (раздел 3), 0 `any` |
 
-**Итог.** Обязательная документация закрыта полностью. По коду закрыто большинство минимальных пунктов; до встречи с экспертом стоит закрыть три пробела, на каждый заведена задача в Linear (проект Revamp: Lead Generation SaaS (Diploma)):
+**Итог.** Обязательная документация закрыта полностью. По коду закрыто большинство минимальных пунктов; до встречи с экспертом стоит закрыть два пробела, на каждый заведена задача в Linear (проект Revamp: Lead Generation SaaS (Diploma)). Пункты 16 и 17 (`ErrorBoundary` и логирование) закрыты в [REV-212](https://linear.app/revamp-proect/issue/REV-212/dashboard-global-errorboundary-and-client-error-logging).
 
-1. `ErrorBoundary` вокруг маршрутов + логирование ошибок (пункты 16 и 17) — [REV-212](https://linear.app/revamp-proect/issue/REV-212/dashboard-global-errorboundary-and-client-error-logging).
-2. Один-два e2e-сценария на Playwright (пункт 22) — [REV-213](https://linear.app/revamp-proect/issue/REV-213/dashboard-browser-e2e-tests-with-playwright-for-sign-in-and-lead).
-3. Проверка мобильного вида на 375 px со скриншотами (пункт 14) — [REV-214](https://linear.app/revamp-proect/issue/REV-214/dashboard-check-and-fix-the-mobile-layout-at-375-px-on-every-page).
+1. Один-два e2e-сценария на Playwright (пункт 22) — [REV-213](https://linear.app/revamp-proect/issue/REV-213/dashboard-browser-e2e-tests-with-playwright-for-sign-in-and-lead).
+2. Проверка мобильного вида на 375 px со скриншотами (пункт 14) — [REV-214](https://linear.app/revamp-proect/issue/REV-214/dashboard-check-and-fix-the-mobile-layout-at-375-px-on-every-page).
 
 Для максимальной оценки — направление 4 (UI/UX) закрыто, для второго направления проще всего добавить **lazy loading маршрутов** (`React.lazy` для `MvpPreviewPage`, `TeamPage`, `SettingsPage`, `AllLeadsPage`) и **замер Lighthouse**, что одновременно продвигает направления 1 и 3.
