@@ -1147,6 +1147,11 @@ interface IInvitation {                      // REV-207
 | `502` | `PAYMENT_PROVIDER_ERROR` | `POST /lots/:id/reserve`, `GET /reservations/:id`: Stripe не создал или не отдал платёж; резервирование отменено (REV-234) |
 | `409` | `LOT_NOT_AVAILABLE` | `POST /lots/:id/reserve`: лота нет, он не выпущен, уже зарезервирован, продан или снят, либо бизнес нельзя купить; один ответ на все случаи (REV-234) |
 | `409` | `RIGHTS_LIMIT_REACHED` | `POST /lots/:id/reserve`: у студии уже `MAX_PURCHASED_RIGHTS_PER_STUDIO` (10) купленных прав и ожидающих удержаний (REV-234) |
+| `503` | `CAPTCHA_NOT_CONFIGURED` | `POST /public/checks`: на сервере нет `TURNSTILE_SECRET_KEY`; проверка капчи не пропускается, ничего не пишется (REV-254) |
+| `400` | `CAPTCHA_FAILED` | `POST /public/checks`: Cloudflare Turnstile отклонил токен (REV-254) |
+| `503` | `CAPTCHA_UNAVAILABLE` | `POST /public/checks`: Turnstile не ответил, ответил не 2xx или за 5 с (REV-254) |
+| `503` | `CHECKS_UNAVAILABLE` | `/public/checks`: хранилище лимита (Redis) недоступно; запрос отклоняется, а не пропускается (REV-254) |
+| `404` | `OWNER_REQUEST_NOT_FOUND` | `GET /public/checks/:viewToken`: заявки нет или срок её ссылки истёк; один ответ на оба случая (REV-254) |
 | `404` | `RESERVATION_NOT_FOUND` | `GET /reservations/:id`, `POST /reservations/:id/cancel`: удержания нет или оно другой студии (REV-234) |
 | `409` | `RESERVATION_NOT_PENDING` | `POST /reservations/:id/cancel`: удержание уже не ожидает оплаты (REV-234) |
 | `400` | `INVALID_WEBHOOK_SIGNATURE` | `POST /payments/webhook`: подпись `Stripe-Signature` отсутствует или не сходится с телом (REV-234) |
@@ -1384,6 +1389,21 @@ sequenceDiagram
     end
     Note over St,API: До слота лот не виден в GET /lots и не покупается; GET /lots/releases публикует слоты
 ```
+
+### 5.11. Проверка сайта владельцем (`/public/checks`) — E4, REV-254
+
+Публичные маршруты без входа. Владелец бизнеса проверяет свой сайт; ответы не говорят, держит ли бизнес какая-либо студия, и не называют студий.
+
+| Метод | Путь | Тело / параметры | Ответ |
+| --- | --- | --- | --- |
+| `POST` | `/public/checks` | `{ url, niche, city, captchaToken }` (`CreateOwnerCheckSchema`) | `201`: `{ viewToken, status, domain, niche, city, expiresAt, audit }`. `viewToken` (43 знака base64url) показывается один раз; хранится только его SHA-256 |
+| `GET` | `/public/checks/:viewToken` | токен из ссылки | `200`: то же без `viewToken`; `404 OWNER_REQUEST_NOT_FOUND` для неизвестной и истёкшей ссылки, `400` для токена не той формы |
+
+Порядок `POST`: проверка тела → лимит по IP (`PUBLIC_CHECK_RATE_LIMIT`, 5 за `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 с; IPv6 считается по /64) → Turnstile → лимит по домену (`PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, 3 за 86400 с) → проверка адреса (только http/https, порт 80/443, без `user:pass@`, хост должен разрешаться только в публичные адреса; хранится только origin `scheme://host/`) → платформенный аудит. `GET` ограничен по IP отдельно (`PUBLIC_VIEW_RATE_LIMIT`, 120). За nginx `TRUST_PROXY_HOPS=1`, иначе все клиенты делили бы один лимит.
+
+`audit` — только детерминированная сводка (`status`, `scores`, `webVitals`, `measurementErrors`, `completedAt`); у неудачного аудита вместо текста ошибки краулера фиксированная фраза «The audit of this site could not be completed». Проверка владельца берёт готовый `COMPLETED`-аудит только если его уже использовала заявка владельца этого бизнеса (`createPlatformAudit(…, { reuseCompleted: 'owner-checks' })`): аудит лида студии или аудит администратора / сканирования не показывается, иначе по мгновенному ответу было бы видно, что бизнес уже в работе или скоро станет лотом. Если очередь аудита недоступна — `503 AUDIT_QUEUE_UNAVAILABLE` без `details`, заявка не создаётся (слот домена при этом израсходован).
+
+Заявка `OwnerRequest` живёт `OWNER_REQUEST_REPEAT_DAYS` (30) дней; после этого ссылка отвечает `404`, статус становится `EXPIRED` (кроме `CONSENTED`). Защита краулера от внутренних адресов на уровне браузера (редиректы, подресурсы, смена DNS) — отдельный тикет REV-260.
 
 ---
 
