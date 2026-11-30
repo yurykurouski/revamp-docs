@@ -196,7 +196,7 @@ flowchart LR
 
 ## 9. Интерфейс: UI-кит, адаптивность, тема, доступность
 
-* **UI-кит:** Material UI v9 (с REV-249; раньше v6) + собственные компоненты поверх него (`ScoreChip`, `KeyCaps`, `FloatingToolsPanel`, `RevampLogo`), MUI X DataGrid, иконки `lucide-react` и `@mui/icons-material`.
+* **UI-кит:** Material UI v9 (с REV-249; раньше v6) + собственные компоненты поверх него (`ScoreChip`, `KeyCaps`, `FloatingToolsPanel`, `RevampLogo`), MUI X DataGrid (цвета таблицы задаются в теме через `palette.DataGrid`: `bg`, `headerBg`, `pinnedBg`; переменную `--DataGrid-containerBackground` Data Grid с v8 не читает, REV-251), иконки `lucide-react` и `@mui/icons-material`.
 * **Адаптивность:** брейкпоинты MUI в `sx` — очередь ревью перестраивается из двух колонок (`lg`) в одну, панель Discovery занимает всю ширину на `xs`, поиск растягивается, редактор письма и аудит складываются в одну колонку.
 * **Тема:** светлая и тёмная схема (`useThemeStore`, токены `TOKENS` в `theme/theme.ts`); `theme.spec.ts` проверяет, что пары цветов проходят WCAG AA.
 * **Доступность:** `aria-*` в 26 компонентах, `aria-keyshortcuts` из реестра горячих клавиш; 14 шорткатов в одном реестре `SHORTCUTS` с проверкой конфликтов и подсказкой `?`.
