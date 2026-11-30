@@ -39,7 +39,7 @@
 
 ## 3. Модель данных
 
-База `revamp` содержит восемнадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236), две про покупку лота (`lotreservations`, `ledgerentries`, REV-234), одна про сканирования платформы (`platformscans`, REV-237), одна про заявки владельцев (`ownerrequests`, REV-254) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
+База `revamp` содержит девятнадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236), две про покупку лота (`lotreservations`, `ledgerentries`, REV-234), одна про сканирования платформы (`platformscans`, REV-237), две про заявки владельцев (`ownerrequests`, REV-254, и `platformemails`, REV-255) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
 
 | Коллекция (Mongo) | Модель | Что хранит | Почему отдельная коллекция |
 | --- | --- | --- | --- |
@@ -56,6 +56,7 @@
 | `ledgerentries` | `LedgerEntry` | Журнал платёжных событий, только на добавление (REV-234) | Запись не меняется и не удаляется; повторное событие Stripe ничего не пишет |
 | `platformscans` | `PlatformScan` | Сканирование платформой одной ниши в одном городе: поиск бизнесов, платформенные аудиты, лоты (REV-237) | Принадлежит платформе (`tenantId` нет); свой жизненный цикл `QUEUED` → `RUNNING` → `DONE` / `FAILED`; не больше одного активного сканирования на область |
 | `ownerrequests` | `OwnerRequest` | Заявка владельца бизнеса на проверку своего сайта (E4, REV-254) | Принадлежит платформе (`tenantId` нет); ссылка по хэшу токена; живёт 30 дней |
+| `platformemails` | `PlatformEmail` | Письмо платформы (подтверждение адреса владельца), записанное вместо отправки (REV-255) | Принадлежит платформе; всегда `deliveryMode: SIMULATED`; видно только администратору платформы |
 | `interests` | `Interest` | Личный интерес студии к нише и городу (REV-236) | Принадлежит студии (`tenantId`); не даёт ни права, ни приоритета, ни лота, а платформа видит только счёт студий |
 | `organizations` | `Organization` | Студия (арендатор) | Корень аккаунтов (REV-206) |
 | `users` | `User` | Пользователь: e-mail, хэш пароля | Один аккаунт на e-mail на всю платформу, студий может быть несколько |
@@ -368,6 +369,25 @@
 | `viewTokenHash` | String | да |  | SHA-256 токена ссылки (32 случайных байта); уникален; сам токен показывается один раз и не хранится |
 | `requesterIpHash` | String | да | ✔ (хэш) | HMAC-SHA256 адреса (IPv6 по /64) с ключом из `JWT_SECRET`; перебором адресов не восстанавливается без секрета |
 | `expiresAt` | Date | да |  | Конец ссылки (30 дней, `OWNER_REQUEST_REPEAT_DAYS`); после него статус `EXPIRED`, кроме `CONSENTED` |
+| `confirmation` | вложенный объект |  |  | Подтверждение адреса владельца (REV-255); нет до первого запроса |
+| `confirmation.email` | String |  | ✔ | Подтверждаемый адрес бизнеса в нижнем регистре и ASCII (punycode), до 254 знаков. Хранится открыто: в REV-257 он станет адресом контакта покупателя |
+| `confirmation.tokenHash` | String |  |  | SHA-256 одноразового токена подтверждения; частичный уникальный индекс; повторный запрос заменяет его |
+| `confirmation.expiresAt` | Date |  |  | Срок токена (24 ч, `OWNER_CONFIRMATION_HOURS`) |
+| `confirmation.sentAt` | Date |  |  | Когда письмо записано в outbox |
+| `confirmation.confirmedAt` | Date |  |  | Когда адрес подтверждён; после этого токен не принимается |
+
+### 4.21. `platformemails` — письма платформы (REV-255)
+
+Письма, которые платформа «отправила» бы сама (подтверждение адреса владельца). Доставка смоделирована: письмо только записывается, `deliveryMode` всегда `SIMULATED`. `tenantId` нет; читает только администратор платформы (`GET /admin/platform-emails`, без поля `html`).
+
+| Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
+| --- | --- | --- | --- | --- |
+| `kind` | String (enum) | да |  | `OWNER_CONFIRMATION` |
+| `deliveryMode` | String (enum) | да |  | `SIMULATED` |
+| `from`, `to`, `subject` | String | да | ✔ (`to`) | Отправитель платформы (`PLATFORM_EMAIL_FROM`), адрес владельца в нижнем регистре, тема |
+| `text`, `html` | String | да |  | Тело письма, до 20000 знаков. Содержит сырой одноразовый токен в ссылке: после использования или замены токена ссылка не работает, письмо остаётся историей. `html` хранится, но API его не отдаёт |
+| `ownerRequestId` | ObjectId → `ownerrequests` |  |  | Заявка, к которой относится письмо |
+| `createdAt` | Date |  |  | Когда письмо записано |
 | `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
 
 ### 4.8. `organizations` — студия
@@ -479,6 +499,8 @@ erDiagram
 | `ownerrequests` | `{ viewTokenHash: 1 }` | **уникальный** | Ссылка владельца находит заявку по хэшу токена |
 | `ownerrequests` | `{ businessId: 1, createdAt: -1 }` | составной | Аудиты прежних заявок бизнеса при новой проверке |
 | `ownerrequests` | `{ status: 1, expiresAt: 1 }` | составной | Истечение ссылок по статусу |
+| `ownerrequests` | `{ 'confirmation.tokenHash': 1 }` | **уникальный**, частичный | Подтверждение находит заявку по хэшу токена из ссылки |
+| `platformemails` | `{ createdAt: -1 }` | одиночный | Outbox администратора, новые первыми |
 | `interests` | `{ tenantId: 1, niche: 1, cityKey: 1 }` | **уникальный** составной | Студия не заводит один интерес дважды: повтор — E11000 → `409 INTEREST_ALREADY_EXISTS` (с `details.interestId` собственного интереса); он же обслуживает «интересы студии» (`GET /interests`) |
 | `interests` | `{ niche: 1, cityKey: 1 }` | составной | Подсчёт спроса `GET /admin/demand`: группировка по нише и городу, фильтр по нише |
 | `lots` | `{ status: 1, releaseAt: -1 }` | составной | `GET /lots` (REV-233): открытые лоты с `releaseAt <= now`, новые первыми, без просмотра всей коллекции |
@@ -504,7 +526,7 @@ erDiagram
 | --- | --- |
 | Первичный ключ | `_id` (`ObjectId`) в каждой коллекции; база создаёт уникальный индекс по нему сама |
 | Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`, `Interest.tenantId` / `createdBy`, `LotReservation.tenantId` / `lotId` / `businessId` / `auditId` / `userId` / `leadId` / `rightId`, `LedgerEntry.tenantId` / `reservationId` / `lotId`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
-| Уникальность | `platformscans.{niche, cityKey}` среди `QUEUED` и `RUNNING` (REV-237), `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для пяти однократных типов (REV-234, REV-235), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `ownerrequests.viewTokenHash` (REV-254), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
+| Уникальность | `platformscans.{niche, cityKey}` среди `QUEUED` и `RUNNING` (REV-237), `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для пяти однократных типов (REV-234, REV-235), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `ownerrequests.viewTokenHash` (REV-254), `ownerrequests.confirmation.tokenHash` (REV-255), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
 | Обязательность | `required` в схемах: для `Lead` — `businessName`, `originalUrl`, `domain`; для `EmailCampaign` — `leadId`, `senderEmail`, `recipientEmail`, `subject`, `bodyHtml`, `trackingToken` (полный список — в словаре) |
 | Допустимые значения | `enum` у `niche`, `source`, `status` (в трёх коллекциях), `operatorLocale`, `siteComplexity`, `eventType`, `impact` нарушения доступности, `measurementErrors.measurement` |
 | Диапазоны | `totalScore` и все `scores.*` от 0 до 100; `scrollDepthPercent` 0–100; `dwellTimeSeconds` ≥ 0; `businessName`, `city`, `ownerName` ≤ 100 знаков, `contactPhone` ≤ 30 |

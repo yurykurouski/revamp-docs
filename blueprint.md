@@ -1152,6 +1152,9 @@ interface IInvitation {                      // REV-207
 | `503` | `CAPTCHA_UNAVAILABLE` | `POST /public/checks`: Turnstile не ответил, ответил не 2xx или за 5 с (REV-254) |
 | `503` | `CHECKS_UNAVAILABLE` | `/public/checks`: хранилище лимита (Redis) недоступно; запрос отклоняется, а не пропускается (REV-254) |
 | `404` | `OWNER_REQUEST_NOT_FOUND` | `GET /public/checks/:viewToken`: заявки нет или срок её ссылки истёк; один ответ на оба случая (REV-254) |
+| `400` | `OWNER_ADDRESS_NOT_ALLOWED` | `POST /public/checks/:viewToken/confirmations`: адрес не найден на сайте и не на домене бизнеса (для бесплатной почты — только адрес с сайта) (REV-255) |
+| `409` | `OWNER_REQUEST_WRONG_STATE` | `POST /public/checks/:viewToken/confirmations`: заявка не в `AUDITED` / `CONFIRMATION_SENT`, `details.status` (REV-255) |
+| `400` | `OWNER_CONFIRMATION_INVALID` | `POST /public/confirm`: токен неизвестен, уже использован, истёк или заявка истекла; один ответ на все случаи (REV-255) |
 | `404` | `RESERVATION_NOT_FOUND` | `GET /reservations/:id`, `POST /reservations/:id/cancel`: удержания нет или оно другой студии (REV-234) |
 | `409` | `RESERVATION_NOT_PENDING` | `POST /reservations/:id/cancel`: удержание уже не ожидает оплаты (REV-234) |
 | `400` | `INVALID_WEBHOOK_SIGNATURE` | `POST /payments/webhook`: подпись `Stripe-Signature` отсутствует или не сходится с телом (REV-234) |
@@ -1397,13 +1400,18 @@ sequenceDiagram
 | Метод | Путь | Тело / параметры | Ответ |
 | --- | --- | --- | --- |
 | `POST` | `/public/checks` | `{ url, niche, city, captchaToken }` (`CreateOwnerCheckSchema`) | `201`: `{ viewToken, status, domain, niche, city, expiresAt, audit }`. `viewToken` (43 знака base64url) показывается один раз; хранится только его SHA-256 |
-| `GET` | `/public/checks/:viewToken` | токен из ссылки | `200`: то же без `viewToken`; `404 OWNER_REQUEST_NOT_FOUND` для неизвестной и истёкшей ссылки, `400` для токена не той формы |
+| `GET` | `/public/checks/:viewToken` | токен из ссылки | `200`: то же без `viewToken`, плюс `contactOptions` (`siteEmail`, `domain`) с `AUDITED` и `confirmation` (`email`, `expiresAt`, `confirmedAt`; токена нет); `404 OWNER_REQUEST_NOT_FOUND` для неизвестной и истёкшей ссылки, `400` для токена не той формы |
+| `POST` | `/public/checks/:viewToken/confirmations` | `{ email }` (`CreateOwnerConfirmationSchema`) | `201`: `{ status: 'CONFIRMATION_SENT', confirmation: { email, expiresAt } }`; письмо **записано** в платформенный outbox, не отправлено (REV-255) |
+| `POST` | `/public/confirm` | `{ token }` | `200`: `{ status: 'CONFIRMED' }`; `400 OWNER_CONFIRMATION_INVALID` (REV-255) |
+| `GET` | `/admin/platform-emails` | `page`, `limit` | Администратор платформы: `{ data, pagination }`, новые первыми; только текст письма, без `html` (REV-255) |
 
 Порядок `POST`: проверка тела → лимит по IP (`PUBLIC_CHECK_RATE_LIMIT`, 5 за `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 с; IPv6 считается по /64) → Turnstile → лимит по домену (`PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, 3 за 86400 с) → проверка адреса (только http/https, порт 80/443, без `user:pass@`, хост должен разрешаться только в публичные адреса; хранится только origin `scheme://host/`) → платформенный аудит. `GET` ограничен по IP отдельно (`PUBLIC_VIEW_RATE_LIMIT`, 120). За nginx `TRUST_PROXY_HOPS=1`, иначе все клиенты делили бы один лимит.
 
 `audit` — только детерминированная сводка (`status`, `scores`, `webVitals`, `measurementErrors`, `completedAt`); у неудачного аудита вместо текста ошибки краулера фиксированная фраза «The audit of this site could not be completed». Проверка владельца берёт готовый `COMPLETED`-аудит только если его уже использовала заявка владельца этого бизнеса (`createPlatformAudit(…, { reuseCompleted: 'owner-checks' })`): аудит лида студии или аудит администратора / сканирования не показывается, иначе по мгновенному ответу было бы видно, что бизнес уже в работе или скоро станет лотом. Если очередь аудита недоступна — `503 AUDIT_QUEUE_UNAVAILABLE` без `details`, заявка не создаётся (слот домена при этом израсходован).
 
 Заявка `OwnerRequest` живёт `OWNER_REQUEST_REPEAT_DAYS` (30) дней; после этого ссылка отвечает `404`, статус становится `EXPIRED` (кроме `CONSENTED`). Защита краулера от внутренних адресов на уровне браузера (редиректы, подресурсы, смена DNS) — отдельный тикет REV-260.
+
+**Подтверждение адреса (REV-255).** Владелец выбирает адрес бизнеса: адрес, найденный аудитом на сайте, или любой адрес на домене бизнеса и его поддоменах (сравнение в punycode: `info@пример.рф` хранится как `info@xn--e1afmkfd.xn--p1ai`; `evil-example.com` и `example.com.evil.net` не проходят). Для бесплатной почты (`FREE_MAIL_DOMAINS`: gmail.com, mail.ru, yandex.by и др.) подходит только адрес с сайта. API в одной транзакции записывает одноразовый токен (хранится SHA-256, срок `OWNER_CONFIRMATION_HOURS`, 24 ч), переводит заявку в `CONFIRMATION_SENT` и кладёт письмо в коллекцию `PlatformEmail` с `deliveryMode: 'SIMULATED'`: ничего не отправляется (как и письма студий, REV-221). Ссылка — `${PUBLIC_APP_URL}/check/confirm#<token>`: токен во фрагменте не попадает в логи и `Referer`. Повторный запрос заменяет токен, старая ссылка перестаёт работать (переход `CONFIRMATION_SENT → CONFIRMATION_SENT`). Подтверждение — один атомарный фильтр, из двух одновременных выигрывает одно. Лимиты: по IP (тот же, что у проверки), по заявке и по адресу (`OWNER_CONFIRM_RATE_LIMIT`, 3 за `OWNER_CONFIRM_RATE_WINDOW_SECONDS`, сутки); два последних считают только попытки, прошедшие правило адреса и состояния, чтобы чужие отказы не блокировали владельца. Администратор видит письма на вкладке «Outbox» страницы администратора с меткой «Simulated – not delivered», только как текст.
 
 ---
 
