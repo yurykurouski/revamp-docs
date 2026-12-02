@@ -1,7 +1,7 @@
 // Writes schemas/requests.yaml: the API's request schemas converted from the Zod schemas of @revamp/validation, so the
 // specification and the API's validation cannot drift apart.
 //
-//   npm i --prefix <tools dir> zod-to-json-schema@3.23.5 js-yaml@4
+//   npm i --prefix <tools dir> js-yaml@4
 //   npm run build:packages            # in Revamp-dev
 //   node tools/generate-request-schemas.mjs ../../Revamp-dev/packages/validation/dist/index.js schemas/requests.yaml
 //
@@ -17,9 +17,10 @@ if (!distPath || !outPath) {
   process.exit(1);
 }
 const require = createRequire(import.meta.url);
-const { zodToJsonSchema } = require('zod-to-json-schema');
 const yaml = require('js-yaml');
 const validation = await import(resolve(distPath));
+// The same zod 4 the schemas were built with (REV-262); zod-to-json-schema writes empty objects for zod 4 schemas
+const { z } = createRequire(resolve(distPath))('zod');
 
 const NAMES = [
   'RegisterSchema', 'LoginSchema', 'CreateInvitationSchema', 'JoinInvitationSchema', 'ChangeMemberRoleSchema',
@@ -43,12 +44,8 @@ const dropOpenObjects = (node) => {
 
 const out = {};
 for (const name of NAMES) {
-  const schema = zodToJsonSchema(validation[name], {
-    target: 'openApi3',
-    $refStrategy: 'none',
-    effectStrategy: 'input',
-    removeAdditionalStrategy: 'strict',
-  });
+  const schema = z.toJSONSchema(validation[name], { target: 'openapi-3.0', io: 'input', unrepresentable: 'any' });
+  if (Object.keys(schema).filter((key) => key !== '$schema').length === 0) throw new Error(`${name} produced an empty schema`);
   delete schema.$schema;
   dropOpenObjects(schema);
   out[name.replace(/Schema$/, '')] = schema;
