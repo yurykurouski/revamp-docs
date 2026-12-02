@@ -61,6 +61,8 @@ Two routes answer differently on purpose: `GET /health` returns its status repor
 | --- | --- | --- |
 | `UNAUTHENTICATED` | 401 | No token, a wrong or expired token, or the membership/studio in it no longer exists |
 | `INVALID_CREDENTIALS` | 401 | Login or join: wrong password or unknown email (indistinguishable on purpose) |
+| `REGISTRATION_CLOSED` | 403 | Register: sign-up is by invitation only and the body has no invitation token |
+| `AUTH_UNAVAILABLE` | 503 | Register: the rate limit store is unavailable; try again later |
 | `EMAIL_TAKEN` | 409 | Register: an account with this email exists (any letter case) |
 | `FORBIDDEN` | 403 | A viewer changing data, or a non-owner on `/organization/*` |
 | `ALREADY_MEMBER` | 409 | Inviting or accepting for someone who is already a member |

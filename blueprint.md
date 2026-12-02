@@ -1103,6 +1103,8 @@ interface IInvitation {                      // REV-207
 | `404` | `INVITATION_NOT_FOUND` | Неизвестный токен или id приглашения (REV-207) |
 | `410` | `INVITATION_EXPIRED` | Приглашение просрочено, уже использовано или отозвано (REV-207) |
 | `403` | `INVITATION_EMAIL_MISMATCH` | Приглашение выдано на другой адрес, чем у входящего пользователя (REV-207) |
+| `403` | `REGISTRATION_CLOSED` | `POST /auth/register` без приглашения при `REGISTRATION_MODE=invite` (REV-211) |
+| `503` | `AUTH_UNAVAILABLE` | `POST /auth/register`: хранилище лимитов недоступно (вход при этом пропускается) (REV-211) |
 | `409` | `EMAIL_TAKEN` | `POST /auth/register`: аккаунт с таким e-mail уже есть (уникальный индекс `users.email`, любой регистр) (REV-206) |
 | `400` | `INVALID_URL` | `POST /leads`: `originalUrl` не разбирается как URL |
 | `409` | `LEAD_ALREADY_EXISTS` | `POST /leads` и импорт: у студии вызывающего уже есть лид на этот сайт (бизнес), `details.leadId` (REV-208) |
