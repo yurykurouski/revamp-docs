@@ -375,6 +375,21 @@
 | `confirmation.expiresAt` | Date |  |  | Срок токена (24 ч, `OWNER_CONFIRMATION_HOURS`) |
 | `confirmation.sentAt` | Date |  |  | Когда письмо записано в outbox |
 | `confirmation.confirmedAt` | Date |  |  | Когда адрес подтверждён; после этого токен не принимается |
+| `preview` | вложенный объект |  |  | Прототип страницы для владельца (REV-256); нет до подтверждения адреса |
+| `preview.status` | String (enum) | да |  | `QUEUED`, `WAITING`, `GENERATING`, `READY`, `FAILED`, `DELETED`; переходы — `OWNER_PREVIEW_TRANSITIONS`, запись только атомарным фильтром `$in` |
+| `preview.attempts` | Number |  |  | Начатые генерации (не меньше 0); растёт только когда воркер берёт прототип; предел — 3 |
+| `preview.queuedAt` | Date | да |  | Когда прототип поставлен в очередь (повтор обновляет) |
+| `preview.startedAt` | Date |  |  | Начало последнего запуска |
+| `preview.readyAt` | Date |  |  | Когда страница готова; по нему ищется готовый прототип бизнеса для повторного использования |
+| `preview.waitingUntil` | Date |  |  | Пока `WAITING`: когда сбросится суточный лимит (00:00 UTC) |
+| `preview.storagePath` | String |  |  | `owner-previews/<requestId>/<nonce>/index.html` в `revamp-demos`; формат проверяет схема |
+| `preview.url` | String |  |  | Адрес страницы на хосте файлов; показывается владельцу только в `READY`; снимается при `DELETED` |
+| `preview.reusedFromRequestId` | ObjectId → `ownerrequests` |  |  | Заявка, чья готовая страница скопирована; в ответе не показывается |
+| `preview.error` | вложенный объект |  |  | Причина провала для оператора; владелец видит только фиксированную фразу |
+| `preview.error.code` | String (enum) | да |  | `not_configured`, `call_failed`, `invalid_page`, `publish_failed`, `audit_missing`, `queue_unavailable`, `stalled`, `demo_data` |
+| `preview.error.message` | String | да |  | До 300 знаков |
+| `preview.error.at` | Date | да |  | Когда записан провал |
+| `preview.deletedAt` | Date |  |  | Когда файл удалён из хранилища после истечения заявки |
 
 ### 4.21. `platformemails` — письма платформы (REV-255)
 

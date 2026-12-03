@@ -324,7 +324,7 @@ flowchart TD
    * Сборка страницы в один оптимизированный бандл (HTML + inline CSS/JS).
    * Инжекция аналитического скрипта трекинга (`revamp-tracker.js`): регистрирует факт входа владельца, скролл, клики по кнопкам демо.
    * MVP раздается с хоста хранилища (MinIO / `PREVIEW_DOMAIN`), поэтому скрипт подключается по абсолютному адресу API (REV-52): `<script src="{PUBLIC_API_URL}/track/revamp-tracker.js" data-api="{origin PUBLIC_API_URL}" data-token="…">`, и события уходят на `{PUBLIC_API_URL}/track/mvp-event`. Относительный путь `/api/v1/...` разрешился бы в хранилище (403). Без `PUBLIC_API_URL` скрипт не встраивается. Адрес фиксируется при генерации: после его смены MVP нужно перегенерировать.
-   * Публикация в бакет `revamp-demos` по ключу `v/{previewSlug}/index.html` (slug — транслитерированное название бизнеса + 6 последних символов `leadId`).
+   * Публикация в бакет `revamp-demos` по ключу `v/{previewSlug}/index.html` (slug — транслитерированное название бизнеса + 6 последних символов `leadId`). Прототипы владельцев (REV-256) лежат в том же бакете по ключу `owner-previews/{requestId}/{nonce}/index.html`.
    * **Версии (REV-138):** каждая генерация, изменение и восстановление сохраняет сырую страницу (плейсхолдеры не заполнены) как `v/{previewSlug}/versions/{n}.html` и запись `MvpProject.versions` (`n`, `kind` `generate` | `change` | `restore`, `instruction?`, `from?`, `jobId?`, `provider?`, `model?`, `storagePath`, `changes?`, `createdAt`). `changes` (REV-162) — список изменений дизайна от модели: генерация пишет его через задачу `deploy-queue` (`page.changes`), `change` — обновленный список, `restore` — копию списка восстановленной версии; текущий список — у последней версии. Хранится не больше `MVP_MAX_VERSIONS` (20): самая старая удаляется из хранилища и записи. `index.html` перезаписывается, адрес превью не меняется. Стандарты, скорость, полнота, флаги, `editedAt` и новая версия пишутся одним обновлением.
    * Автоматический снимок созданного лендинга через Playwright для формирования баннера «До/После» (Split-screen Comparison, 1200x630). На баннере только измеренные значения (REV-126): LCP, нарушения axe и балл стандартов оригинала (`comparableStandardsScore`), балл стандартов MVP (`checkMvpStandards` до выгрузки, тот же, что пишется в `MvpProject.standards`); неизмеренное опускается, без скриншота оригинала — надпись «not available».
 
@@ -1157,6 +1157,9 @@ interface IInvitation {                      // REV-207
 | `400` | `OWNER_ADDRESS_NOT_ALLOWED` | `POST /public/checks/:viewToken/confirmations`: адрес не найден на сайте и не на домене бизнеса (для бесплатной почты — только адрес с сайта) (REV-255) |
 | `409` | `OWNER_REQUEST_WRONG_STATE` | `POST /public/checks/:viewToken/confirmations`: заявка не в `AUDITED` / `CONFIRMATION_SENT`, `details.status` (REV-255) |
 | `400` | `OWNER_CONFIRMATION_INVALID` | `POST /public/confirm`: токен неизвестен, уже использован, истёк или заявка истекла; один ответ на все случаи (REV-255) |
+| `409` | `OWNER_PREVIEW_NOT_RETRYABLE` | `POST /public/checks/:viewToken/preview/retry`: прототип не в `FAILED` (ещё не начат, в работе, готов) или провал не повторяется (`demo_data`), `details.status` (REV-256) |
+| `409` | `OWNER_PREVIEW_RETRY_LIMIT` | `POST /public/checks/:viewToken/preview/retry`: заявка уже использовала `OWNER_PREVIEW_MAX_ATTEMPTS` (3) генерации (REV-256) |
+| `503` | `OWNER_PREVIEW_QUEUE_UNAVAILABLE` | `POST /public/checks/:viewToken/preview/retry`: очередь прототипов недоступна; прототип остаётся `FAILED` и повторяемым (REV-256) |
 | `404` | `RESERVATION_NOT_FOUND` | `GET /reservations/:id`, `POST /reservations/:id/cancel`: удержания нет или оно другой студии (REV-234) |
 | `409` | `RESERVATION_NOT_PENDING` | `POST /reservations/:id/cancel`: удержание уже не ожидает оплаты (REV-234) |
 | `400` | `INVALID_WEBHOOK_SIGNATURE` | `POST /payments/webhook`: подпись `Stripe-Signature` отсутствует или не сходится с телом (REV-234) |
@@ -1402,9 +1405,10 @@ sequenceDiagram
 | Метод | Путь | Тело / параметры | Ответ |
 | --- | --- | --- | --- |
 | `POST` | `/public/checks` | `{ url, niche, city, captchaToken }` (`CreateOwnerCheckSchema`) | `201`: `{ viewToken, status, domain, niche, city, expiresAt, audit }`. `viewToken` (43 знака base64url) показывается один раз; хранится только его SHA-256 |
-| `GET` | `/public/checks/:viewToken` | токен из ссылки | `200`: то же без `viewToken`, плюс `contactOptions` (`siteEmail`, `domain`) с `AUDITED` и `confirmation` (`email`, `expiresAt`, `confirmedAt`; токена нет); `404 OWNER_REQUEST_NOT_FOUND` для неизвестной и истёкшей ссылки, `400` для токена не той формы |
+| `GET` | `/public/checks/:viewToken` | токен из ссылки | `200`: то же без `viewToken`, плюс `contactOptions` (`siteEmail`, `domain`) с `AUDITED`, `confirmation` (`email`, `expiresAt`, `confirmedAt`; токена нет) и `preview` (`status`, `url` только в `READY`, `waitingUntil` только в `WAITING`, `attempts`, `canRetry`, `message`) с `CONFIRMED`/`CONSENTED` (REV-256); `404 OWNER_REQUEST_NOT_FOUND` для неизвестной и истёкшей ссылки, `400` для токена не той формы |
 | `POST` | `/public/checks/:viewToken/confirmations` | `{ email }` (`CreateOwnerConfirmationSchema`) | `201`: `{ status: 'CONFIRMATION_SENT', confirmation: { email, expiresAt } }`; письмо **записано** в платформенный outbox, не отправлено (REV-255) |
-| `POST` | `/public/confirm` | `{ token }` | `200`: `{ status: 'CONFIRMED' }`; `400 OWNER_CONFIRMATION_INVALID` (REV-255) |
+| `POST` | `/public/confirm` | `{ token }` | `200`: `{ status: 'CONFIRMED' }`; `400 OWNER_CONFIRMATION_INVALID` (REV-255). Подтверждение ставит в очередь прототип и не падает, если очередь недоступна (REV-256) |
+| `POST` | `/public/checks/:viewToken/preview/retry` | без тела | `202`: вид прототипа (`QUEUED`); `409 OWNER_PREVIEW_NOT_RETRYABLE`, `409 OWNER_PREVIEW_RETRY_LIMIT`, `503 OWNER_PREVIEW_QUEUE_UNAVAILABLE`; лимит по IP как у проверки (REV-256) |
 | `GET` | `/admin/platform-emails` | `page`, `limit` | Администратор платформы: `{ data, pagination }`, новые первыми; только текст письма, без `html` (REV-255) |
 
 Порядок `POST`: проверка тела → лимит по IP (`PUBLIC_CHECK_RATE_LIMIT`, 5 за `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 с; IPv6 считается по /64) → Turnstile → лимит по домену (`PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, 3 за 86400 с) → проверка адреса (только http/https, порт 80/443, без `user:pass@`, хост должен разрешаться только в публичные адреса; хранится только origin `scheme://host/`) → платформенный аудит. `GET` ограничен по IP отдельно (`PUBLIC_VIEW_RATE_LIMIT`, 120). За nginx `TRUST_PROXY_HOPS=1`, иначе все клиенты делили бы один лимит.
@@ -1414,6 +1418,8 @@ sequenceDiagram
 Заявка `OwnerRequest` живёт `OWNER_REQUEST_REPEAT_DAYS` (30) дней; после этого ссылка отвечает `404`, статус становится `EXPIRED` (кроме `CONSENTED`). Защита краулера от внутренних адресов на уровне браузера (редиректы, подресурсы, смена DNS) — отдельный тикет REV-260.
 
 **Подтверждение адреса (REV-255).** Владелец выбирает адрес бизнеса: адрес, найденный аудитом на сайте, или любой адрес на домене бизнеса и его поддоменах (сравнение в punycode: `info@пример.рф` хранится как `info@xn--e1afmkfd.xn--p1ai`; `evil-example.com` и `example.com.evil.net` не проходят). Для бесплатной почты (`FREE_MAIL_DOMAINS`: gmail.com, mail.ru, yandex.by и др.) подходит только адрес с сайта. API в одной транзакции записывает одноразовый токен (хранится SHA-256, срок `OWNER_CONFIRMATION_HOURS`, 24 ч), переводит заявку в `CONFIRMATION_SENT` и кладёт письмо в коллекцию `PlatformEmail` с `deliveryMode: 'SIMULATED'`: ничего не отправляется (как и письма студий, REV-221). Ссылка — `${PUBLIC_APP_URL}/check/confirm#<token>`: токен во фрагменте не попадает в логи и `Referer`. Повторный запрос заменяет токен, старая ссылка перестаёт работать (переход `CONFIRMATION_SENT → CONFIRMATION_SENT`). Подтверждение — один атомарный фильтр, из двух одновременных выигрывает одно. Лимиты: по IP (тот же, что у проверки), по заявке и по адресу (`OWNER_CONFIRM_RATE_LIMIT`, 3 за `OWNER_CONFIRM_RATE_WINDOW_SECONDS`, сутки); два последних считают только попытки, прошедшие правило адреса и состояния, чтобы чужие отказы не блокировали владельца. Администратор видит письма на вкладке «Outbox» страницы администратора с меткой «Simulated – not delivered», только как текст.
+
+**Прототип владельца (REV-256).** После подтверждения адреса API атомарно записывает `OwnerRequest.preview` (`QUEUED`, один раз) и ставит задачу `owner-preview` в `owner-preview-queue` (`jobId` = `owner-preview-<id>`, данные `{ ownerRequestId }` без `tenantId`: у заявки нет студии). Недоступная очередь не отменяет подтверждение: прототип записывается как `FAILED` (`queue_unavailable`), владелец повторяет. Бизнес с лидом `demo-seed` в очередь не ставится (`demo_data`, не повторяется). Воркер (раздел 6, п. 10) делает страницу тем же `MvpPageGenerator` и теми же проверками `checkMvpPage`, что и MVP студии, без трекера, самопроверки и судьи полноты, и публикует её в `revamp-demos` по ключу `owner-previews/<requestId>/<nonce>/index.html` (nonce — 16 случайных байт, base64url, чтобы адрес нельзя было угадать). В `GET` попадают только `status`, `url` (только `READY`), `waitingUntil` (только `WAITING`), `attempts`, `canRetry` и фиксированный `message`; текст сохранённой ошибки, ключ хранилища и источник повторного использования не показываются. Страница встраивается только в `<iframe sandbox="allow-scripts allow-same-origin">`. Повтор — не более `OWNER_PREVIEW_MAX_ATTEMPTS` (3) генераций на заявку, чтобы один владелец не израсходовал суточный лимит платформы.
 
 ---
 
@@ -1440,6 +1446,7 @@ graph LR
         Q_Test[(email-test-queue)]
         Q_Page[(mvp-page-queue)]
         Q_Lot[(lot-reservation-queue)]
+        Q_Owner[(owner-preview-queue)]
     end
 
     subgraph Workers_Pool [Node.js Workers]
@@ -1451,6 +1458,7 @@ graph LR
         W5[Email Test Sender<br/>Concurrency: 1, без лимита]
         W6[MVP Page Worker<br/>Concurrency: 1]
         W7[Lot Reservation Worker]
+        W8[Owner Preview Worker<br/>Concurrency: AI_CONCURRENCY]
     end
 
     API_Disc --> Q_Disc --> W0
@@ -1470,6 +1478,7 @@ graph LR
     HITL -->|Тест себе| Q_Test --> W5
     HITL -->|Изменение, цвета и шрифты, восстановление| Q_Page --> W6
     API_Reserve[POST /lots/:id/reserve] --> Q_Lot --> W7
+    API_Confirm[POST /public/confirm, preview/retry] --> Q_Owner --> W8
 ```
 
 ### Настройки воркеров:
@@ -1520,6 +1529,11 @@ graph LR
    * Воркер берёт сканирование `QUEUED` → `RUNNING` (повторная попытка берёт и `RUNNING`; задача, чьё сканирование уже не ждёт, ничего не делает), запускает `runDiscovery` без студии, оставляет кандидатов `new` с предоценкой `good` / `maybe`, не больше `SCAN_MAX_BUSINESSES`, и завершает сканирование со счётчиками. Сбой переводит сканирование в `FAILED` только на последней попытке, постоянная ошибка поиска — сразу; обработчик `failed` также закрывает сканирование зависшей или исчерпавшей попытки задачи.
    * На каждый пригодный бизнес ставится одна задача `platform-audit` с `scanId` (одна попытка, значит не больше одного вызова Vision на бизнес); бизнес с `COMPLETED`-аудитом получает лот сразу. После `COMPLETED` аудита `createScanLot` делает цену (`priceFromAudit`), лот и открывает его в ближайший слот (`releaseAt`). Бизнес, которому лот не сделать, и аудит, провалившийся на последней попытке, прибавляются к `skipped`, не роняя задачу.
    * Устаревшее сканирование (`QUEUED` / `RUNNING` дольше `SCAN_STALE_MINUTES`) закрывается как `FAILED` при следующем запросе той же области.
+
+10. **`owner-preview-queue` Worker (REV-256):**
+   * Две задачи: `owner-preview` (данные `{ ownerRequestId }`, без `tenantId`, `jobId` = `owner-preview-<id>`, `attempts: 1`) и повторяющаяся `owner-preview-sweep` (раз в час и при старте). Задача пишет только `OwnerRequest` и файлы этой заявки, никогда лид, проект MVP или кампанию. Любой провал записывается в `preview.error`, повторяет владелец: так счётчик суточного лимита честен. Воркер работает с `maxStalledCount: 0`: зависшую задачу обработчик `failed` переводит в `FAILED` (`stalled`), BullMQ не запускает её заново; задача, заставшая прототип в `GENERATING`, сама закрывает его как `stalled`.
+   * Порядок: пропустить задачу, если заявки нет, она не `CONFIRMED`/`CONSENTED`, истекла или прототип не `QUEUED`/`WAITING`; **повторное использование**: готовый прототип того же бизнеса не старше `OWNER_REQUEST_REPEAT_DAYS` копируется в хранилище под ключ новой заявки (без вызова модели и без слота лимита; ошибка копирования ведёт к обычной генерации); **суточный лимит** (`OWNER_PREVIEW_DAILY_LIMIT`, 20, в продакшене 5): счётчик Redis `owner-preview:day:<дата UTC>` (`INCR`, при превышении `DECR`), на лимите прототип `WAITING` с `waitingUntil`, задача переносится на ближайшие 00:00 UTC (`moveToDelayed` и `DelayedError`), модель не вызывается, заглушки нет; слот занимает каждый запуск, дошедший до модели, и неудачный тоже; захват (`GENERATING`, `attempts` + 1); бриф из аудита и бизнеса, контакты только проверенные аудитом, без трекера; `MvpPageGenerator.generate` (с `checkMvpPage`) без самопроверки и судьи полноты; `finishMvpPage`; выгрузка `owner-previews/<requestId>/<nonce>/index.html` в `revamp-demos`; запись `READY`. Если за время генерации заявка истекла, запись не проходит, и воркер удаляет только что загруженный файл.
+   * Подмёт (`sweepOwnerPreviews`) переводит просроченные заявки в `EXPIRED` (иначе это происходит лишь при чтении ссылки) и удаляет их прототипы из хранилища (`DELETED`); неудавшееся удаление повторяется на следующем подмёте. При старте `recoverOwnerPreviews` ставит заново задачи для `QUEUED`/`WAITING` прототипов заявок `CONFIRMED` и `CONSENTED` и пропускает бизнес с лидом `demo-seed` (REV-204). Развёртывание: сначала воркеры, потом API.
 
 1. **Изоляция сгенерированных MVP:**
    * Сгенерированный код размещается на отдельном домене (`*.revampdemo.com`), изолированном от основного приложения.
