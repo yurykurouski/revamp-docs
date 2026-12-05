@@ -107,6 +107,7 @@
 | `previewUrl`, `comparisonBannerUrl` | String |  |  | Ссылки на демо-страницу и баннер «до / после» |
 | `mvpGeneratedAt` | Date |  |  | Когда сгенерирована демо-страница |
 | `generationError`, `generationFailure`, `auditError` | String / Mixed |  |  | Причина последней ошибки генерации или аудита для оператора |
+| `ownerRequestId`, `ownerConsentedAt`, `ownerConsentEmail` | ObjectId → `ownerrequests` / Date / String |  | ✔ (`ownerConsentEmail`) | Согласие владельца (REV-257): заявка, время согласия и подтверждённый адрес в нижнем регистре, до 254 знаков. Проставляются только лиду студии, которая держит право (купила `INBOUND`-лот или уже держала право, когда владелец согласился); лиду другой студии никогда. `contactEmail` держателя согласием не заменяется, у покупателя `INBOUND`-лота он равен подтверждённому адресу |
 | `outreachError` | вложенный объект |  |  | Почему отправка остановлена и лид вернулся на проверку (REV-226): `code` (`CONTACT_RIGHT_EXPIRED` — право закончилось, REV-226; `CONTACT_OPTED_OUT` — адрес получателя отказался, REV-227), `message` (до 500 знаков), `at`. Строит и проверяет `LeadOutreachErrorSchema` воркер, пишет `revertOutreachApproval` с валидаторами модели; следующее одобрение стирает |
 | `siteComplexity` | String (enum) |  |  | Класс сложности сайта по последнему аудиту |
 | `onePageBrochure` | Boolean |  |  | Сайт-визитка из одной страницы; такие лиды в списке первые |
@@ -249,10 +250,11 @@
 | `tenantId` | ObjectId → `organizations` | да |  | Студия, которая держит право |
 | `businessId` | ObjectId → `businesses` | да |  | Бизнес, с которым можно связаться |
 | `leadId` | ObjectId → `leads` | да |  | Лид студии, для которого выдано право |
-| `source` | String (enum) | да |  | `ADD_LEAD` (добавление лида, REV-225), `PURCHASE` (оплата, E3), `MIGRATION` (существующие лиды и демо-данные) |
+| `source` | String (enum) | да |  | `ADD_LEAD` (добавление лида, REV-225), `PURCHASE` (оплата, E3), `MIGRATION` (существующие лиды и демо-данные), `INBOUND` (покупка лота, созданного по согласию владельца, REV-257); `PURCHASE` и `INBOUND` вместе считаются в пределе `MAX_PURCHASED_RIGHTS_PER_STUDIO` |
 | `grantedAt`, `expiresAt` | Date | да |  | Действует при `grantedAt <= now < expiresAt` и без `endedAt`; срок — `CONTACT_RIGHT_DAYS` (14 дней) |
 | `cooldownUntil` | Date | да |  | `expiresAt` + `CONTACT_COOLDOWN_DAYS` (30 дней); до этой даты ни одна студия, включая бывшего держателя, не получит новое право |
 | `endedAt`, `endReason` | Date / String (enum) |  |  | Досрочное окончание (`opted_out`, REV-227); охлаждение начинается с `endedAt` |
+| `ownerRequestId` | ObjectId → `ownerrequests` |  |  | Согласие владельца, под которым выдано право (`INBOUND`) или к которому привязано право держателя (REV-257); у права, к которому уже привязано согласие, первое остаётся |
 
 ### 4.14. `suppressedaddresses` — отказавшиеся адреса (REV-224)
 
@@ -278,7 +280,9 @@
 | `status` | String (enum) |  |  | `DRAFT`, `OPEN`, `RESERVED`, `SOLD`, `WITHDRAWN`; по умолчанию `DRAFT`. Переходы задаёт `LOT_TRANSITIONS`: `DRAFT` → `OPEN` / `WITHDRAWN`; `OPEN` → `RESERVED` / `WITHDRAWN`; `RESERVED` → `OPEN` / `SOLD` / `WITHDRAWN`; `SOLD` и `WITHDRAWN` конечные. Каждая запись статуса идёт атомарным фильтром `status: { $in: lotStatusesInto(to) }` |
 | `releaseAt` | Date |  |  | Когда лот открыт студиям; администратор может задать в `POST /admin/lots/{id}/open`, иначе момент открытия |
 | `withdrawnAt` | Date |  |  | Когда лот снят |
-| `withdrawReason` | String (enum) |  |  | `admin` (снял администратор), `claimed_by_studio` (студия сама добавила бизнес через Add lead или импорт), `opted_out` (бизнес отказался от писем), `invalid_business` (повторная проверка сайта перед выдачей права признала бизнес недействительным, REV-235) |
+| `withdrawReason` | String (enum) |  |  | `admin` (снял администратор), `claimed_by_studio` (студия сама добавила бизнес через Add lead или импорт), `opted_out` (бизнес отказался от писем), `invalid_business` (повторная проверка сайта перед выдачей права признала бизнес недействительным, REV-235), `superseded_by_inbound` (владелец согласился на контакт, и платформенный лот заменён входящим, REV-257) |
+| `origin` | String (enum) |  |  | `PLATFORM` (по умолчанию; лот без поля, созданный до REV-257, читается как платформенный) или `INBOUND` (создан по согласию владельца, REV-257): цена фиксирована (`INBOUND_LOT_PRICE_CENTS`) и не снижается, лот показывается в листинге ниже порога k и не считается в k |
+| `ownerRequestId` | ObjectId → `ownerrequests` |  |  | Согласившаяся заявка владельца; обязательно для `INBOUND` |
 | `live` | Boolean |  |  | `true`, пока лот может меняться (`DRAFT`, `OPEN`, `RESERVED`); снимается при `SOLD` и `WITHDRAWN`. Держит частичный уникальный индекс: не больше одного живого лота на бизнес |
 | `reservation` | вложенный объект |  |  | Пока лот `RESERVED` (REV-234): `id` (→ `lotreservations`), `tenantId` (студия, которая платит), `expiresAt` (конец удержания). Снимается при любом другом переходе; из `RESERVED` лот выходит только с фильтром по `reservation.id`, поэтому закончившееся удержание не трогает лот, который уже взяла другая студия |
 | `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
@@ -370,7 +374,7 @@
 | `requesterIpHash` | String | да | ✔ (хэш) | HMAC-SHA256 адреса (IPv6 по /64) с ключом из `JWT_SECRET`; перебором адресов не восстанавливается без секрета |
 | `expiresAt` | Date | да |  | Конец ссылки (30 дней, `OWNER_REQUEST_REPEAT_DAYS`); после него статус `EXPIRED`, кроме `CONSENTED` |
 | `confirmation` | вложенный объект |  |  | Подтверждение адреса владельца (REV-255); нет до первого запроса |
-| `confirmation.email` | String |  | ✔ | Подтверждаемый адрес бизнеса в нижнем регистре и ASCII (punycode), до 254 знаков. Хранится открыто: в REV-257 он станет адресом контакта покупателя |
+| `confirmation.email` | String |  | ✔ | Подтверждаемый адрес бизнеса в нижнем регистре и ASCII (punycode), до 254 знаков. Хранится открыто: он же адрес контакта покупателя `INBOUND`-лота (REV-257) |
 | `confirmation.tokenHash` | String |  |  | SHA-256 одноразового токена подтверждения; частичный уникальный индекс; повторный запрос заменяет его |
 | `confirmation.expiresAt` | Date |  |  | Срок токена (24 ч, `OWNER_CONFIRMATION_HOURS`) |
 | `confirmation.sentAt` | Date |  |  | Когда письмо записано в outbox |
@@ -390,6 +394,20 @@
 | `preview.error.message` | String | да |  | До 300 знаков |
 | `preview.error.at` | Date | да |  | Когда записан провал |
 | `preview.deletedAt` | Date |  |  | Когда файл удалён из хранилища после истечения заявки |
+| `consent` | вложенный объект |  |  | Явное согласие владельца на контакт одной студии (REV-257); пишется один раз вместе со статусом `CONSENTED` (атомарный фильтр `CONFIRMED`, не истекла, адрес подтверждён, `consent` ещё нет) |
+| `consent.at` | Date | да |  | Момент согласия |
+| `consent.textVersion` | String (enum) | да |  | Версия показанного текста: `v1` (черновой английский текст до REV-176) |
+| `consent.text` | String | да |  | Точный показанный текст с подтверждённым адресом, до 2000 знаков |
+| `consent.email` | String | да | ✔ | Подтверждённый адрес в нижнем регистре, до 254 знаков; хранится открыто, пока согласие действует (срок хранения при несостоявшейся продаже решают REV-258 и REV-176) |
+| `consent.source` | String (enum) | да |  | `public_check` |
+| `consent.ipHash` | String | да | ✔ (хэш) | HMAC-SHA256 адреса с тем же ключом, что `requesterIpHash`; 64 hex-знака |
+| `consent.liftedOptOutAt` | Date |  |  | Когда бизнес отказался от писем и согласие это сняло (прежнее `Business.optedOutAt`) |
+| `consent.lotPrice` | вложенный объект | да |  | Цена и полоса входящего лота, посчитанные при согласии по аудиту заявки (`priceFromAudit`, без модели): `consent.lotPrice.amountCents` (`INBOUND_LOT_PRICE_CENTS`), `consent.lotPrice.currency`, `consent.lotPrice.need`, `consent.lotPrice.band` (`A`–`D`) и `consent.lotPrice.signals` (измеренные сигналы: `consent.lotPrice.signals.signal`, `consent.lotPrice.signals.value`, `consent.lotPrice.signals.need`, `consent.lotPrice.signals.weight`) |
+| `consent.placement` | String (enum) | да |  | Что сделало согласие: `LOT_CREATED`, `LINKED_TO_RIGHT` (у студии уже есть право), `PENDING_RESERVATION` (платформенный лот оплачивается; согласие размещается, когда резерв кончится), `JOINED_INBOUND_LOT` (входящий лот бизнеса уже есть), `BLOCKED_OPTED_OUT`. Владельцу не показывается |
+| `consent.placedAt` | Date |  |  | Когда размещено (нет при `PENDING_RESERVATION`) |
+| `consent.withdrawnAt` | Date |  |  | Когда владелец отозвал согласие (REV-258; пока не пишется) |
+| `lotId` | ObjectId → `lots` |  |  | Входящий лот, который согласие создало или к которому присоединилось |
+| `rightId` | ObjectId → `contactrights` |  |  | Право, к которому привязано согласие (держателя) или которое выдала продажа входящего лота |
 
 ### 4.21. `platformemails` — письма платформы (REV-255)
 
@@ -515,6 +533,7 @@ erDiagram
 | `ownerrequests` | `{ businessId: 1, createdAt: -1 }` | составной | Аудиты прежних заявок бизнеса при новой проверке |
 | `ownerrequests` | `{ status: 1, expiresAt: 1 }` | составной | Истечение ссылок по статусу |
 | `ownerrequests` | `{ 'confirmation.tokenHash': 1 }` | **уникальный**, частичный | Подтверждение находит заявку по хэшу токена из ссылки |
+| `ownerrequests` | `{ businessId: 1, status: 1, 'consent.placement': 1 }` | составной | Хук окончания резерва находит согласия бизнеса, которые ждут (`PENDING_RESERVATION`, REV-257) |
 | `platformemails` | `{ createdAt: -1 }` | одиночный | Outbox администратора, новые первыми |
 | `interests` | `{ tenantId: 1, niche: 1, cityKey: 1 }` | **уникальный** составной | Студия не заводит один интерес дважды: повтор — E11000 → `409 INTEREST_ALREADY_EXISTS` (с `details.interestId` собственного интереса); он же обслуживает «интересы студии» (`GET /interests`) |
 | `interests` | `{ niche: 1, cityKey: 1 }` | составной | Подсчёт спроса `GET /admin/demand`: группировка по нише и городу, фильтр по нише |
