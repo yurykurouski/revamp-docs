@@ -39,7 +39,7 @@
 
 ## 3. Модель данных
 
-База `revamp` содержит девятнадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236), две про покупку лота (`lotreservations`, `ledgerentries`, REV-234), одна про сканирования платформы (`platformscans`, REV-237), две про заявки владельцев (`ownerrequests`, REV-254, и `platformemails`, REV-255) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
+База `revamp` содержит двадцать коллекций: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236), три про покупку лота (`lotreservations`, `ledgerentries`, REV-234, и `rightrefunds`, REV-258), одна про сканирования платформы (`platformscans`, REV-237), две про заявки владельцев (`ownerrequests`, REV-254, и `platformemails`, REV-255) и четыре про аккаунты (REV-206, REV-207). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
 
 | Коллекция (Mongo) | Модель | Что хранит | Почему отдельная коллекция |
 | --- | --- | --- | --- |
@@ -54,6 +54,7 @@
 | `lots` | `Lot` | Лот: цена и полоса аудита одного бизнеса, который платформа предлагает студиям (REV-232) | Принадлежит платформе, а не студии; свой жизненный цикл `DRAFT` → `OPEN` → `RESERVED` → `SOLD` / `WITHDRAWN`; не больше одного живого лота на бизнес |
 | `lotreservations` | `LotReservation` | Короткое удержание открытого лота студией, пока она платит (REV-234) | Принадлежит студии; свой жизненный цикл `PENDING` → `SUCCEEDED` / `EXPIRED` / `CANCELED` → `REFUNDING` → `REFUNDED`; не больше одного `PENDING` на лот |
 | `ledgerentries` | `LedgerEntry` | Журнал платёжных событий, только на добавление (REV-234) | Запись не меняется и не удаляется; повторное событие Stripe ничего не пишет |
+| `rightrefunds` | `RightRefund` | Возврат неиспользованной части купленного права, которое закончилось раньше срока (REV-258) | Принадлежит студии-покупателю (`tenantId`); одна запись на право; Stripe вызывает воркер после коммита, не транзакция |
 | `platformscans` | `PlatformScan` | Сканирование платформой одной ниши в одном городе: поиск бизнесов, платформенные аудиты, лоты (REV-237) | Принадлежит платформе (`tenantId` нет); свой жизненный цикл `QUEUED` → `RUNNING` → `DONE` / `FAILED`; не больше одного активного сканирования на область |
 | `ownerrequests` | `OwnerRequest` | Заявка владельца бизнеса на проверку своего сайта (E4, REV-254) | Принадлежит платформе (`tenantId` нет); ссылка по хэшу токена; живёт 30 дней |
 | `platformemails` | `PlatformEmail` | Письмо платформы (подтверждение адреса владельца), записанное вместо отправки (REV-255) | Принадлежит платформе; всегда `deliveryMode: SIMULATED`; видно только администратору платформы |
@@ -333,7 +334,7 @@
 | `tenantId` | ObjectId → `organizations` | да |  | Студия, чей платёж |
 | `reservationId` | ObjectId → `lotreservations` | да |  | Удержание, к которому относится событие |
 | `lotId` | ObjectId → `lots` | да |  | Лот |
-| `type` | String (enum) | да |  | `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_CANCELED`, `REFUND_CREATED`, `REFUND_SUCCEEDED`, `REFUND_FAILED` (Stripe сообщил, что возврат не прошёл; удержание остаётся `REFUNDING`), `BUSINESS_INVALID` (повторная проверка признала бизнес недействительным, REV-235; одна запись на удержание) |
+| `type` | String (enum) | да |  | `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_CANCELED`, `REFUND_CREATED`, `REFUND_SUCCEEDED`, `REFUND_FAILED` (Stripe сообщил, что возврат не прошёл; удержание остаётся `REFUNDING`), `BUSINESS_INVALID` (повторная проверка признала бизнес недействительным, REV-235; одна запись на удержание), `PARTIAL_REFUND_CREATED`, `PARTIAL_REFUND_SUCCEEDED`, `PARTIAL_REFUND_FAILED` (частичный возврат неиспользованной части права, REV-258; в `reason` у `CREATED` причина окончания права, у `FAILED` код провала; удержание остаётся `SUCCEEDED`, по одной записи каждого типа на удержание) |
 | `amountCents` | Number | да |  | Сумма события, не меньше 0 |
 | `currency` | String | да |  | Код валюты, верхний регистр |
 | `paymentIntentId` | String |  |  | PaymentIntent Stripe |
@@ -369,7 +370,7 @@
 | `businessId` | ObjectId → `businesses` | да |  | Бизнес по домену сайта |
 | `auditId` | ObjectId → `audits` | да |  | Платформенный аудит заявки: прежний аудит заявки владельца этого бизнеса или новый (аудит лида студии не берётся) |
 | `domain`, `niche`, `city` | String | да |  | Копии для показа владельцу; город до 100 знаков |
-| `status` | String (enum) |  |  | `AUDITING`, `AUDITED`, `CONFIRMATION_SENT`, `CONFIRMED`, `CONSENTED`, `WITHDRAWN`, `FAILED`, `EXPIRED`; по умолчанию `AUDITING`. Переходы — `OWNER_REQUEST_TRANSITIONS`; запись только атомарным фильтром `$in` |
+| `status` | String (enum) |  |  | `AUDITING`, `AUDITED`, `CONFIRMATION_SENT`, `CONFIRMED`, `CONSENTED`, `WITHDRAWN`, `FAILED`, `EXPIRED`; по умолчанию `AUDITING`. Переходы — `OWNER_REQUEST_TRANSITIONS`; запись только атомарным фильтром `$in`. `CONSENTED` → `WITHDRAWN` (REV-258) одной транзакцией с отказом бизнеса от контакта; в `WITHDRAWN` переходят все заявки бизнеса в `CONSENTED`, не только та, чей токен предъявлен. `WITHDRAWN` конечный; прототип такой заявки больше не показывается, часовой подмёт его удаляет |
 | `viewTokenHash` | String | да |  | SHA-256 токена ссылки (32 случайных байта); уникален; сам токен показывается один раз и не хранится |
 | `requesterIpHash` | String | да | ✔ (хэш) | HMAC-SHA256 адреса (IPv6 по /64) с ключом из `JWT_SECRET`; перебором адресов не восстанавливается без секрета |
 | `expiresAt` | Date | да |  | Конец ссылки (30 дней, `OWNER_REQUEST_REPEAT_DAYS`); после него статус `EXPIRED`, кроме `CONSENTED` |
@@ -379,6 +380,7 @@
 | `confirmation.expiresAt` | Date |  |  | Срок токена (24 ч, `OWNER_CONFIRMATION_HOURS`) |
 | `confirmation.sentAt` | Date |  |  | Когда письмо записано в outbox |
 | `confirmation.confirmedAt` | Date |  |  | Когда адрес подтверждён; после этого токен не принимается |
+| `confirmation.withdrawTokenHash` | String |  |  | SHA-256 токена отзыва согласия (32 случайных байта, REV-258); создаётся с каждым подтверждением, повторное подтверждение заменяет; частичный уникальный индекс; сырой токен есть только в письме outbox (ссылка `/check/withdraw#<токен>`), не истекает. Нет у заявок, подтверждённых до REV-258 |
 | `preview` | вложенный объект |  |  | Прототип страницы для владельца (REV-256); нет до подтверждения адреса |
 | `preview.status` | String (enum) | да |  | `QUEUED`, `WAITING`, `GENERATING`, `READY`, `FAILED`, `DELETED`; переходы — `OWNER_PREVIEW_TRANSITIONS`, запись только атомарным фильтром `$in` |
 | `preview.attempts` | Number |  |  | Начатые генерации (не меньше 0); растёт только когда воркер берёт прототип; предел — 3 |
@@ -405,7 +407,7 @@
 | `consent.lotPrice` | вложенный объект | да |  | Цена и полоса входящего лота, посчитанные при согласии по аудиту заявки (`priceFromAudit`, без модели): `consent.lotPrice.amountCents` (`INBOUND_LOT_PRICE_CENTS`), `consent.lotPrice.currency`, `consent.lotPrice.need`, `consent.lotPrice.band` (`A`–`D`) и `consent.lotPrice.signals` (измеренные сигналы: `consent.lotPrice.signals.signal`, `consent.lotPrice.signals.value`, `consent.lotPrice.signals.need`, `consent.lotPrice.signals.weight`) |
 | `consent.placement` | String (enum) | да |  | Что сделало согласие: `LOT_CREATED`, `LINKED_TO_RIGHT` (у студии уже есть право), `PENDING_RESERVATION` (платформенный лот оплачивается; согласие размещается, когда резерв кончится), `JOINED_INBOUND_LOT` (входящий лот бизнеса уже есть), `BLOCKED_OPTED_OUT`. Владельцу не показывается |
 | `consent.placedAt` | Date |  |  | Когда размещено (нет при `PENDING_RESERVATION`) |
-| `consent.withdrawnAt` | Date |  |  | Когда владелец отозвал согласие (REV-258; пока не пишется) |
+| `consent.withdrawnAt` | Date |  |  | Когда владелец отозвал согласие (REV-258): пишется вместе со статусом `WITHDRAWN` |
 | `lotId` | ObjectId → `lots` |  |  | Входящий лот, который согласие создало или к которому присоединилось |
 | `rightId` | ObjectId → `contactrights` |  |  | Право, к которому привязано согласие (держателя) или которое выдала продажа входящего лота |
 
@@ -418,10 +420,40 @@
 | `kind` | String (enum) | да |  | `OWNER_CONFIRMATION` |
 | `deliveryMode` | String (enum) | да |  | `SIMULATED` |
 | `from`, `to`, `subject` | String | да | ✔ (`to`) | Отправитель платформы (`PLATFORM_EMAIL_FROM`), адрес владельца в нижнем регистре, тема |
-| `text`, `html` | String | да |  | Тело письма, до 20000 знаков. Содержит сырой одноразовый токен в ссылке: после использования или замены токена ссылка не работает, письмо остаётся историей. `html` хранится, но API его не отдаёт |
+| `text`, `html` | String | да |  | Тело письма, до 20000 знаков. Содержит сырой одноразовый токен подтверждения: после использования или замены токена ссылка не работает, письмо остаётся историей. С REV-258 содержит и сырой токен отзыва согласия, который **не истекает** и остаётся читаемым администратору платформы (известный риск прототипа: доставка смоделирована, в боевой почте токен ушёл бы только владельцу). `html` хранится, но API его не отдаёт |
 | `ownerRequestId` | ObjectId → `ownerrequests` |  |  | Заявка, к которой относится письмо |
 | `createdAt` | Date |  |  | Когда письмо записано |
 | `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени |
+
+### 4.22. `rightrefunds` — возврат неиспользованной части права (REV-258)
+
+Когда купленное право (`PURCHASE` или `INBOUND`) заканчивается раньше срока из-за отказа бизнеса (клик по отписке, REV-227) или отзыва согласия владельцем (REV-258), студия получает назад пропорциональную часть цены. Запись создаётся в статусе `PENDING` внутри транзакции отказа (`optOutInSession`), Stripe вызывает воркер уже после коммита. Принадлежит студии-покупателю (`tenantId`). Сумма — `floor(priceCents × неиспользованное / весь срок)` в целых центах (`proRataRefundCents`, BigInt), не меньше 1; если возвращать нечего, записи нет.
+
+| Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
+| --- | --- | --- | --- | --- |
+| `tenantId` | ObjectId → `organizations` | да |  | Студия-покупатель; воркер отказывает задаче с чужим `tenantId` |
+| `rightId` | ObjectId → `contactrights` | да |  | Закончившееся право; **уникален**: один возврат на право |
+| `reservationId` | ObjectId → `lotreservations` | да |  | `SUCCEEDED`-удержание, которым право куплено; к нему привязаны записи журнала |
+| `lotId` | ObjectId → `lots` | да |  | Лот |
+| `businessId` | ObjectId → `businesses` | да |  | Бизнес права |
+| `paymentIntentId` | String |  |  | PaymentIntent оплаты; без него возврат сразу `FAILED` (`no_payment`) |
+| `amountCents` | Number | да |  | Сумма возврата, не меньше 1 |
+| `priceCents` | Number | да |  | Сколько студия заплатила (сумма удержания), не меньше 0 |
+| `currency` | String | да |  | Код валюты, верхний регистр |
+| `clock` | вложенный объект | да |  | Часы, по которым посчитана сумма |
+| `clock.grantedAt` | Date | да |  | Когда выдано право |
+| `clock.expiresAt` | Date | да |  | Когда право истекло бы |
+| `clock.endedAt` | Date | да |  | Когда право закончилось |
+| `cause` | String (enum) | да |  | `opt_out` (отказ бизнеса, REV-227) или `owner_withdrawal` (отзыв согласия, REV-258) |
+| `status` | String (enum) |  |  | `PENDING`, `CREATED`, `SUCCEEDED`, `FAILED`; по умолчанию `PENDING`. Переходы — `RIGHT_REFUND_TRANSITIONS` (`@revamp/validation`): `PENDING` → `CREATED` / `FAILED`; `CREATED` → `SUCCEEDED` / `FAILED`; `SUCCEEDED` → `FAILED` (банк вернул возврат: не теряется молча); `FAILED` конечный (повтор — REV-241). Каждая запись — сравнение-и-замена `status: { $in: rightRefundStatusesInto(to) }` вместе с записью журнала `PARTIAL_REFUND_*` в одной транзакции |
+| `refundId` | String |  |  | Возврат Stripe, пишется вместе с `CREATED`; уникален (разреженный индекс) |
+| `refundCreatedAt` | Date |  |  | Когда записан `CREATED` |
+| `settledAt` | Date |  |  | Когда возврат завершён (`SUCCEEDED` или `FAILED`) |
+| `failure` | вложенный объект |  |  | Причина провала |
+| `failure.code` | String | да |  | До 100 знаков: `no_payment`, код Stripe, `stripe_failed`, `stripe_canceled` |
+| `failure.message` | String | да |  | До 300 знаков |
+| `failure.at` | Date | да |  | Когда записан провал |
+| `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени; по `updatedAt` работают подмёты |
 
 ### 4.8. `organizations` — студия
 
@@ -525,6 +557,7 @@ erDiagram
 | `lotreservations` | `{ status: 1, expiresAt: 1 }` | составной | Подмёт просроченных `PENDING` при старте воркера и каждые 60 с |
 | `ledgerentries` | `{ stripeEventId: 1 }` | **уникальный, разреженный** | Повторное событие Stripe не пишет вторую запись |
 | `ledgerentries` | `{ reservationId: 1, type: 1 }` | **уникальный, частичный** | Для типов `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `BUSINESS_INVALID`, `REFUND_CREATED`, `REFUND_SUCCEEDED`: у удержания по одной записи каждого (повтор задачи не пишет дважды) |
+| `ledgerentries` | `{ type: 1, reservationId: 1 }`, имя `partial_refund_once` | **уникальный, частичный** | Для типов `PARTIAL_REFUND_CREATED`, `PARTIAL_REFUND_SUCCEEDED`, `PARTIAL_REFUND_FAILED` (REV-258): у удержания по одной записи каждого. Отдельный индекс с другим порядком ключей: Mongoose не меняет уже созданный индекс |
 | `ledgerentries` | `{ tenantId: 1, createdAt: -1 }`, `{ reservationId: 1, createdAt: 1 }` | составные | Журнал студии, новые первыми, и история одного удержания |
 | `platformscans` | `{ niche: 1, cityKey: 1 }` с условием `status` `QUEUED` или `RUNNING` | **уникальный, частичный** | Не больше одного активного сканирования на область; второй запрос — `409 SCAN_ALREADY_ACTIVE`, в том числе при гонке |
 | `platformscans` | `{ niche: 1, cityKey: 1, createdAt: -1 }` | составной | Окно повтора: последнее сканирование области (7 дней) и пауза после неудачи (24 часа) |
@@ -533,8 +566,13 @@ erDiagram
 | `ownerrequests` | `{ businessId: 1, createdAt: -1 }` | составной | Аудиты прежних заявок бизнеса при новой проверке |
 | `ownerrequests` | `{ status: 1, expiresAt: 1 }` | составной | Истечение ссылок по статусу |
 | `ownerrequests` | `{ 'confirmation.tokenHash': 1 }` | **уникальный**, частичный | Подтверждение находит заявку по хэшу токена из ссылки |
+| `ownerrequests` | `{ 'confirmation.withdrawTokenHash': 1 }` | **уникальный**, частичный | Ссылка отзыва находит заявку по хэшу токена (REV-258) |
 | `ownerrequests` | `{ businessId: 1, status: 1, 'consent.placement': 1 }` | составной | Хук окончания резерва находит согласия бизнеса, которые ждут (`PENDING_RESERVATION`, REV-257) |
 | `platformemails` | `{ createdAt: -1 }` | одиночный | Outbox администратора, новые первыми |
+| `rightrefunds` | `{ rightId: 1 }` | **уникальный** | Один возврат на право (REV-258) |
+| `rightrefunds` | `{ refundId: 1 }` | **уникальный**, разреженный | Вебхук находит возврат по id Stripe |
+| `rightrefunds` | `{ status: 1, updatedAt: 1 }` | составной | Подмёты: `PENDING` старше двух минут ставятся в очередь заново, `CREATED` старше часа сверяются со Stripe |
+| `rightrefunds` | `{ tenantId: 1, createdAt: -1 }` | составной | Возвраты студии, новые первыми |
 | `interests` | `{ tenantId: 1, niche: 1, cityKey: 1 }` | **уникальный** составной | Студия не заводит один интерес дважды: повтор — E11000 → `409 INTEREST_ALREADY_EXISTS` (с `details.interestId` собственного интереса); он же обслуживает «интересы студии» (`GET /interests`) |
 | `interests` | `{ niche: 1, cityKey: 1 }` | составной | Подсчёт спроса `GET /admin/demand`: группировка по нише и городу, фильтр по нише |
 | `lots` | `{ status: 1, releaseAt: -1 }` | составной | `GET /lots` (REV-233): открытые лоты с `releaseAt <= now`, новые первыми, без просмотра всей коллекции |
@@ -560,7 +598,7 @@ erDiagram
 | --- | --- |
 | Первичный ключ | `_id` (`ObjectId`) в каждой коллекции; база создаёт уникальный индекс по нему сама |
 | Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`, `Interest.tenantId` / `createdBy`, `LotReservation.tenantId` / `lotId` / `businessId` / `auditId` / `userId` / `leadId` / `rightId`, `LedgerEntry.tenantId` / `reservationId` / `lotId`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
-| Уникальность | `platformscans.{niche, cityKey}` среди `QUEUED` и `RUNNING` (REV-237), `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для пяти однократных типов (REV-234, REV-235), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `ownerrequests.viewTokenHash` (REV-254), `ownerrequests.confirmation.tokenHash` (REV-255), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
+| Уникальность | `platformscans.{niche, cityKey}` среди `QUEUED` и `RUNNING` (REV-237), `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для пяти однократных типов (REV-234, REV-235) и `ledgerentries.{type, reservationId}` для трёх типов частичного возврата (`partial_refund_once`, REV-258), `rightrefunds.rightId` и `rightrefunds.refundId` (REV-258), `ownerrequests.confirmation.withdrawTokenHash` (REV-258), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `ownerrequests.viewTokenHash` (REV-254), `ownerrequests.confirmation.tokenHash` (REV-255), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
 | Обязательность | `required` в схемах: для `Lead` — `businessName`, `originalUrl`, `domain`; для `EmailCampaign` — `leadId`, `senderEmail`, `recipientEmail`, `subject`, `bodyHtml`, `trackingToken` (полный список — в словаре) |
 | Допустимые значения | `enum` у `niche`, `source`, `status` (в трёх коллекциях), `operatorLocale`, `siteComplexity`, `eventType`, `impact` нарушения доступности, `measurementErrors.measurement` |
 | Диапазоны | `totalScore` и все `scores.*` от 0 до 100; `scrollDepthPercent` 0–100; `dwellTimeSeconds` ≥ 0; `businessName`, `city`, `ownerName` ≤ 100 знаков, `contactPhone` ≤ 30 |
