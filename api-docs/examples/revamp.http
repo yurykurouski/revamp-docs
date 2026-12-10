@@ -21,6 +21,13 @@ Content-Type: application/json
 GET {{api}}/auth/me
 Authorization: Bearer {{token}}
 
+### Owner check (public): the captcha site key
+GET {{api}}/public/captcha
+
+### Owner check (public): read a request; the view token is returned once by POST /public/checks
+@viewToken = <the viewToken from POST /public/checks>
+GET {{api}}/public/checks/{{viewToken}}
+
 ### Pipeline counters
 GET {{api}}/leads/stats
 Authorization: Bearer {{token}}

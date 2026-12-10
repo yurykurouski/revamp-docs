@@ -4,8 +4,9 @@ Register:
   properties:
     email:
       type: string
-      format: email
       maxLength: 254
+      format: email
+      pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
     password:
       type: string
       minLength: 10
@@ -29,8 +30,9 @@ Login:
   properties:
     email:
       type: string
-      format: email
       maxLength: 254
+      format: email
+      pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
     password:
       type: string
       minLength: 1
@@ -43,8 +45,9 @@ CreateInvitation:
   properties:
     email:
       type: string
-      format: email
       maxLength: 254
+      format: email
+      pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
     role:
       type: string
       enum:
@@ -87,7 +90,9 @@ CreateLead:
     contactEmail:
       type: string
       format: email
+      pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
     niche:
+      default: other
       type: string
       enum:
         - dental
@@ -100,7 +105,6 @@ CreateLead:
         - fitness
         - real_estate
         - other
-      default: other
     city:
       type: string
       maxLength: 100
@@ -127,6 +131,7 @@ GetLeadsQuery:
     page:
       type: integer
       minimum: 1
+      maximum: 9007199254740991
     limit:
       type: integer
       minimum: 1
@@ -154,8 +159,8 @@ TriggerAudit:
       type: string
       minLength: 1
     force:
-      type: boolean
       default: false
+      type: boolean
   required:
     - leadId
 GenerateMvp:
@@ -168,8 +173,8 @@ GenerateMvp:
       type: string
       minLength: 1
     forceRegenerate:
-      type: boolean
       default: false
+      type: boolean
     provider:
       type: string
       enum:
@@ -212,6 +217,7 @@ UpdateMvpTokens:
   type: object
   properties:
     colors:
+      nullable: true
       type: object
       properties:
         primary:
@@ -236,8 +242,8 @@ UpdateMvpTokens:
         - surface
         - text
       additionalProperties: false
-      nullable: true
     fonts:
+      nullable: true
       type: object
       properties:
         heading:
@@ -248,7 +254,6 @@ UpdateMvpTokens:
         - heading
         - body
       additionalProperties: false
-      nullable: true
   additionalProperties: false
 MvpVersionParams:
   type: object
@@ -256,6 +261,7 @@ MvpVersionParams:
     'n':
       type: integer
       minimum: 1
+      maximum: 9007199254740991
   required:
     - 'n'
 ApproveOutreach:
@@ -264,9 +270,11 @@ ApproveOutreach:
     scheduleTime:
       type: string
       format: date-time
+      pattern: >-
+        ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
     approvedBy:
-      type: string
       default: operator
+      type: string
     subject:
       type: string
       minLength: 1
@@ -296,6 +304,7 @@ TestEmailOutreach:
     testEmail:
       type: string
       format: email
+      pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
     subject:
       type: string
       minLength: 1
@@ -315,12 +324,13 @@ StartDiscovery:
   type: object
   properties:
     provider:
+      default: osm
       type: string
       enum:
         - osm
         - google
-      default: osm
     niche:
+      default: other
       type: string
       enum:
         - dental
@@ -333,7 +343,6 @@ StartDiscovery:
         - fitness
         - real_estate
         - other
-      default: other
     location:
       type: string
       minLength: 2
@@ -343,31 +352,31 @@ StartDiscovery:
       minLength: 2
       maxLength: 100
     limit:
+      default: 20
       type: integer
       minimum: 1
       maximum: 100
-      default: 20
     excludeDomains:
+      maxItems: 1000
       type: array
       items:
         type: string
         minLength: 3
         maxLength: 253
         pattern: ^[a-z0-9.-]+\.[a-z0-9-]+$
-      maxItems: 1000
   required:
     - location
 ImportDiscovery:
   type: object
   properties:
     externalIds:
+      minItems: 1
+      maxItems: 100
       type: array
       items:
         type: string
         minLength: 1
         maxLength: 200
-      minItems: 1
-      maxItems: 100
     operatorLocale:
       type: string
       enum:
@@ -440,8 +449,9 @@ StudioSender:
       maxLength: 100
     address:
       type: string
-      format: email
       maxLength: 320
+      format: email
+      pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
   required:
     - name
     - address
@@ -492,6 +502,8 @@ OpenLot:
     releaseAt:
       type: string
       format: date-time
+      pattern: >-
+        ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
 AdminLotsQuery:
   type: object
   properties:
@@ -504,14 +516,15 @@ AdminLotsQuery:
         - SOLD
         - WITHDRAWN
     page:
+      default: 1
       type: integer
       minimum: 1
-      default: 1
+      maximum: 9007199254740991
     limit:
+      default: 20
       type: integer
       minimum: 1
       maximum: 100
-      default: 20
 LotListingQuery:
   type: object
   properties:
@@ -542,6 +555,7 @@ LotListingQuery:
     page:
       type: integer
       minimum: 1
+      maximum: 9007199254740991
     limit:
       type: integer
       minimum: 1
@@ -649,35 +663,130 @@ AdminScansQuery:
         - DONE
         - FAILED
     page:
+      default: 1
       type: integer
       minimum: 1
-      default: 1
+      maximum: 9007199254740991
     limit:
+      default: 20
       type: integer
       minimum: 1
       maximum: 100
-      default: 20
 SimulationRequest:
   type: object
   properties:
     seed:
+      default: 42
       type: integer
       minimum: 0
       maximum: 2147483647
-      default: 42
     lots:
+      default: 600
       type: integer
       minimum: 50
       maximum: 2000
-      default: 600
     studios:
+      default: 20
       type: integer
       minimum: 2
       maximum: 100
-      default: 20
     releases:
+      default: 60
       type: integer
       minimum: 5
       maximum: 200
-      default: 60
   additionalProperties: false
+CreateOwnerCheck:
+  type: object
+  properties:
+    url:
+      type: string
+      maxLength: 2048
+      format: uri
+    niche:
+      type: string
+      enum:
+        - dental
+        - auto
+        - legal
+        - beauty
+        - construction
+        - medical
+        - restaurant
+        - fitness
+        - real_estate
+        - other
+    city:
+      type: string
+      minLength: 1
+      maxLength: 100
+    captchaToken:
+      type: string
+      minLength: 1
+      maxLength: 2048
+  required:
+    - url
+    - niche
+    - city
+    - captchaToken
+OwnerViewTokenParams:
+  type: object
+  properties:
+    viewToken:
+      type: string
+      pattern: ^[A-Za-z0-9_-]{43}$
+  required:
+    - viewToken
+CreateOwnerConfirmation:
+  type: object
+  properties:
+    email:
+      type: string
+  required:
+    - email
+OwnerConsent:
+  type: object
+  properties:
+    accepted:
+      type: boolean
+      enum:
+        - true
+    textVersion:
+      type: string
+      enum:
+        - v1
+        - v2
+  required:
+    - accepted
+    - textVersion
+  additionalProperties: false
+OwnerWithdrawalToken:
+  type: object
+  properties:
+    token:
+      type: string
+      pattern: ^[A-Za-z0-9_-]{43}$
+  required:
+    - token
+  additionalProperties: false
+ConfirmOwnerAddress:
+  type: object
+  properties:
+    token:
+      type: string
+      pattern: ^[A-Za-z0-9_-]{43}$
+  required:
+    - token
+AdminPlatformEmailsQuery:
+  type: object
+  properties:
+    page:
+      default: 1
+      type: integer
+      minimum: 1
+      maximum: 9007199254740991
+    limit:
+      default: 20
+      type: integer
+      minimum: 1
+      maximum: 100

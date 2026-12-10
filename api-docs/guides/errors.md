@@ -132,7 +132,7 @@ Two routes answer differently on purpose: `GET /health` returns its status repor
 
 | Code | HTTP | When |
 | --- | --- | --- |
-| `RATE_LIMITED` | 429 | `GET /lots`: the studio used its requests for the window; wait `details.retryAfterSeconds` (also `Retry-After`) |
+| `RATE_LIMITED` | 429 | A limiter refused the request: `GET /lots` (per studio), `POST /auth/register` and `POST /auth/login` (REV-211) and every public owner-check call (REV-254, per client address; a confirmation also per request and per address). Wait `details.retryAfterSeconds` (also `Retry-After`) |
 | `LISTINGS_UNAVAILABLE` | 503 | `GET /lots`: the limit store did not answer; retry shortly. The request is refused, not let through |
 
 ### Buying a lot (REV-234)
@@ -176,6 +176,34 @@ Every `/admin/*` route answers `403 FORBIDDEN` to a user who is not a platform a
 | `LOT_ALREADY_LIVE` | 409 | `POST /admin/lots`: the business already has a `DRAFT`, `OPEN` or `RESERVED` lot |
 | `LOT_NOT_FOUND` | 404 | No lot with this id |
 | `LOT_TRANSITION_NOT_ALLOWED` | 409 | The lot's status does not allow the change (`open` needs `DRAFT`; `SOLD` and `WITHDRAWN` are final) |
+
+### Public owner check (REV-254 to REV-259)
+
+The nine `/public/*` routes need no token; the captcha, the view token and the confirmation token are the credentials. A malformed token is a plain `VALIDATION_ERROR`; an unknown one and an expired request get the same `404`, so a token cannot be probed. Validation runs before every limiter, so a `400` uses no budget.
+
+| Code | HTTP | When | `details` |
+| --- | --- | --- | --- |
+| `CAPTCHA_FAILED` | 400 | `POST /public/checks`: Turnstile refused the token. Get a new token from the widget and send again | — |
+| `CAPTCHA_NOT_CONFIGURED` | 503 | `POST /public/checks` or `GET /public/captcha`: the site key or the secret is missing. The captcha is never skipped. Not retryable until the server is configured | — |
+| `CAPTCHA_UNAVAILABLE` | 503 | `POST /public/checks`: Turnstile could not be reached; try again shortly | — |
+| `CHECKS_UNAVAILABLE` | 503 | Any `/public/*` call: the limit store (Redis) did not answer in 500 ms. The request is refused, not let through; retry shortly | — |
+| `OWNER_REQUEST_NOT_FOUND` | 404 | The view token is unknown or the request expired (the same answer for both) | — |
+| `OWNER_ADDRESS_NOT_ALLOWED` | 400 | `POST /public/checks/{viewToken}/confirmations`: the address is neither the one found on the site nor an address at the business domain or a subdomain of it. A free-mail domain never counts as the business domain. Send an address the page offers | — |
+| `OWNER_REQUEST_WRONG_STATE` | 409 | The same call: a confirmation is taken only from `AUDITED` and `CONFIRMATION_SENT`. Reload the request | `{ status }` |
+| `OWNER_CONFIRMATION_INVALID` | 400 | `POST /public/confirm`: the link is unknown, expired, already used or in the wrong state (one answer for all). Ask for a new confirmation email | — |
+| `OWNER_PREVIEW_NOT_RETRYABLE` | 409 | `POST /public/checks/{viewToken}/preview/retry`: only a `FAILED` preview is retried, and never one that failed on demo data; a second call while it is `QUEUED` is also refused | `{ status }`; none when the request is `WITHDRAWN` |
+| `OWNER_PREVIEW_RETRY_LIMIT` | 409 | The same call: 3 generations were already used. Do not retry | `{ attempts }` |
+| `OWNER_PREVIEW_QUEUE_UNAVAILABLE` | 503 | The same call: the prototype was not queued and the attempt is not counted; retry in a moment | — |
+
+### Owner consent and withdrawal (REV-257, REV-258)
+
+| Code | HTTP | When | `details` |
+| --- | --- | --- | --- |
+| `OWNER_CONSENT_NOT_ALLOWED` | 409 | `POST /public/checks/{viewToken}/consent`: consent is allowed only from `CONFIRMED` (a repeat on `CONSENTED` is the same `200`). Reload the request | `{ status }` |
+| `OWNER_CONSENT_TEXT_OUTDATED` | 409 | The same call: `textVersion` is not the current text. Read the current `consentOffer` and ask again | `{ textVersion }` (the current one) |
+| `OWNER_CONSENT_UNAVAILABLE` | 409 | The same call: the check cannot be offered to a studio. The answer never says why | — |
+| `OWNER_WITHDRAWAL_INVALID` | 400 | `POST /public/withdrawals/lookup` and `POST /public/withdrawals`: the token is unknown or replaced (one answer for both). The view token is not a withdrawal token. Use the link in the confirmation email | — |
+| `OWNER_WITHDRAWAL_NOT_ALLOWED` | 409 | `POST /public/withdrawals`: the request has no consent to withdraw (a repeat on a withdrawn consent is the same `200`) | `{ status }` |
 
 ## Validation errors in detail
 

@@ -1,9 +1,9 @@
 // Writes schemas/requests.yaml: the API's request schemas converted from the Zod schemas of @revamp/validation, so the
 // specification and the API's validation cannot drift apart.
 //
-//   npm i --prefix <tools dir> js-yaml@4
-//   npm run build:packages            # in Revamp-dev
-//   node tools/generate-request-schemas.mjs ../../Revamp-dev/packages/validation/dist/index.js schemas/requests.yaml
+//   npm run build:packages            # in Revamp-dev (zod 4 and js-yaml are in its node_modules)
+//   NODE_PATH=<Revamp-dev>/node_modules node tools/generate-request-schemas.mjs \
+//     <Revamp-dev>/packages/validation/dist/index.js schemas/requests.yaml
 //
 // Objects that are `.strict()` in Zod get `additionalProperties: false` (the API answers 400 to an unknown field); the
 // others accept unknown fields and drop them, so no `additionalProperties` is written for them.
@@ -32,6 +32,8 @@ const NAMES = [
   'CreateInterestSchema', 'InterestIdParamsSchema', 'InterestDemandQuerySchema',
   'LotIdParamsSchema', 'ReservationIdParamsSchema',
   'CreateScanSchema', 'AdminScansQuerySchema', 'SimulationRequestSchema',
+  'CreateOwnerCheckSchema', 'OwnerViewTokenParamsSchema', 'CreateOwnerConfirmationSchema', 'OwnerConsentSchema',
+  'OwnerWithdrawalTokenSchema', 'ConfirmOwnerAddressSchema', 'AdminPlatformEmailsQuerySchema',
 ];
 
 const dropOpenObjects = (node) => {

@@ -8,7 +8,7 @@
 
 | Артефакт | Файл | Назначение |
 | --- | --- | --- |
-| Спецификация | [`api-docs/reference/openapi.yaml`](api-docs/reference/openapi.yaml) | OpenAPI 3.0.3: 39 операций на 36 путях, 10 групп, 12 публичных маршрутов, схема `bearerAuth` (JWT) |
+| Спецификация | [`api-docs/reference/openapi.yaml`](api-docs/reference/openapi.yaml) | OpenAPI 3.0.3: 71 операция на 65 путях, 15 групп, 22 публичные операции, схема `bearerAuth` (JWT) |
 | Схемы запросов | [`api-docs/schemas/requests.yaml`](api-docs/schemas/requests.yaml) | 19 схем тел и query, **сгенерированы** из Zod-схем `@revamp/validation`, которыми API проверяет каждый запрос |
 | Сайт документации | [`api-docs/reference/index.html`](api-docs/reference/index.html) | Статический Redoc, собран Redocly CLI; открывается в браузере без сервера |
 | Один файл для инструментов | `api-docs/reference/openapi.bundled.yaml` | Для Swagger Editor / Postman |
@@ -16,7 +16,7 @@
 | Пошаговый туториал | [`guides/tutorial-lead-to-outreach.md`](api-docs/guides/tutorial-lead-to-outreach.md) | Весь сценарий: сайт → аудит → прототип → правки → тестовое письмо → одобрение |
 | Аутентификация | [`guides/authentication.md`](api-docs/guides/authentication.md) | JWT, публичные маршруты, роли, изоляция студий, приглашения, предупреждения безопасности |
 | Концепции | [`guides/concepts.md`](api-docs/guides/concepts.md) | Контекст системы, жизненный цикл запроса и лида, асинхронные задачи, пагинация, идемпотентность, лимиты, версионирование |
-| Ошибки | [`guides/errors.md`](api-docs/guides/errors.md) | Структура ошибки, таксономия всех 46 кодов с причиной и восстановлением |
+| Ошибки | [`guides/errors.md`](api-docs/guides/errors.md) | Структура ошибки, таксономия всех 91 код с причиной и восстановлением |
 | Примеры | [`examples/walkthrough.sh`](api-docs/examples/walkthrough.sh), [`examples/revamp.http`](api-docs/examples/revamp.http) | Запускаемый скрипт curl + jq (останавливается до одобрения) и запросы для REST Client |
 | Журнал изменений | [`api-docs/CHANGELOG.md`](api-docs/CHANGELOG.md) | Изменения API по тикетам, Keep a Changelog + SemVer |
 | Стратегия | [`api-docs/README.md`](api-docs/README.md) | Источники истины, инструменты, соглашения, версионирование, сопровождение, известные пробелы |
@@ -25,10 +25,10 @@
 
 Главный риск API-документации — расхождение с кодом (штраф «Accuracy»). Он закрыт так:
 
-1. **Тела запросов генерируются из кода.** `tools/generate-request-schemas.mjs` переводит Zod-схемы `@revamp/validation` в схемы OpenAPI (`zod-to-json-schema`). API проверяет запрос теми же схемами (`validateBody` / `validateQuery`), поэтому ограничения в документации (длины, перечисления, форматы, `additionalProperties: false` у `.strict()`-схем) — ровно те, что применяет сервер.
+1. **Тела запросов генерируются из кода.** `tools/generate-request-schemas.mjs` переводит Zod-схемы `@revamp/validation` в схемы OpenAPI (`z.toJSONSchema` из `zod` 4). API проверяет запрос теми же схемами (`validateBody` / `validateQuery`), поэтому ограничения в документации (длины, перечисления, форматы, `additionalProperties: false` у `.strict()`-схем) — ровно те, что применяет сервер.
 2. **Каждый путь написан по файлу маршрута** `apps/api/src/routes/*.ts`: коды ответов — из `AppError`, которые бросает маршрут и его сервис; сообщения в примерах — дословно из кода.
-3. **Коды ошибок сверены с источником:** перечисление `ApiErrorCode` в спецификации и таблицы `errors.md` содержат те же 46 кодов, что `API_ERROR_CODES` в `@revamp/shared-types` (проверено скриптом при подготовке).
-4. **Публичные маршруты** совпадают со списком в `routes/__tests__/route-auth.spec.ts`, который падает на любом неклассифицированном маршруте.
+3. **Коды ошибок сверены с источником:** перечисление `ApiErrorCode` в спецификации и таблицы `errors.md` содержат те же 91 код, что `API_ERROR_CODES` в `@revamp/shared-types` (проверено скриптом при подготовке).
+4. **Публичные маршруты** совпадают со списком в `routes/__tests__/route-auth.spec.ts`, который падает на любом неклассифицированном маршруте. Полнота спецификации проверяется командой `npm run docs:check-openapi` (REV-263): она сравнивает маршруты Express со спецификацией и сообщает недостающие и лишние операции.
 5. **Спецификация валидна:** `redocly lint` с набором `recommended` проходит без ошибок и предупреждений; этот набор также проверяет каждый пример на соответствие его схеме.
 
 ## 3. Архитектура API (обзор)
@@ -48,7 +48,7 @@
 | Пагинация | `concepts.md › Pagination`: offset, `page`/`limit`, `totalPages`, почему не курсоры, какие списки ограничены по построению |
 | Rate limits | `concepts.md › Rate limits`: честно — лимитов нет, есть только задержка отправки писем 15–45 с; что нужно до публичного запуска |
 | Аутентификация и авторизация | `authentication.md`: свойства токена, роль из базы на каждом запросе, таблица ролей, изоляция студий (чужая запись = 404), поток приглашения (sequence diagram), заметки безопасности |
-| Таксономия ошибок | `errors.md`: контракт `code` / `message` / `details`, реакция клиента по HTTP-классам, все 46 кодов по группам с формой `details` |
+| Таксономия ошибок | `errors.md`: контракт `code` / `message` / `details`, реакция клиента по HTTP-классам, все 91 код по группам с формой `details` |
 | Идемпотентность | `concepts.md › Idempotency`: без `Idempotency-Key`, но каждое действие безопасно повторять благодаря условию в базе (таблица: повтор → результат) |
 | Версионирование | `concepts.md › Versioning` + `CHANGELOG.md`: версия в пути `/api/v1`, SemVer спецификации, правила совместимых изменений, удалённые эндпоинты с заменой |
 
@@ -80,7 +80,7 @@
 
 | Категория | Риск | Почему штрафа быть не должно |
 | --- | --- | --- |
-| Completeness (−2) | Неописанный эндпоинт | Все 39 маршрутов из `apps/api/src/routes` в спецификации |
+| Completeness (−2) | Неописанный эндпоинт | Все 71 операция из `apps/api/src/routes` в спецификации; сверка маршрутов со спецификацией — `npm run docs:check-openapi` в Revamp-dev (локально, не в CI) |
 | Accuracy (−1) | Расхождение с API | Схемы запросов из Zod, ответы и сообщения из кода (раздел 2) |
 | Structure (−1) | Нет оглавления | README с таблицей «с чего начать» и деревом; Redoc с навигацией |
 | Specification quality (−1) | Невалидная схема | `redocly lint` без ошибок |
@@ -88,7 +88,7 @@
 | Examples (−2) | Тривиальные примеры | Один сквозной сюжет (Smile Dental Clinic), ошибки с реальными `details`, запускаемый скрипт |
 | Versioning (−1) | Нет changelog | `CHANGELOG.md`, версия в пути и в `info.version` |
 | Security (−2) | Не описан токен | `authentication.md`: срок, отсутствие refresh и logout на сервере, хранение, публичные маршруты и почему, отсутствие rate limit как предупреждение |
-| Error handling (−1) | Коды не описаны | Все 46 кодов, структура, восстановление |
+| Error handling (−1) | Коды не описаны | Все 91 код, структура, восстановление |
 
 ## 6. Известные ограничения
 

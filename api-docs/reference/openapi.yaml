@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.12.0
+  version: 2.13.0
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -15,6 +15,9 @@ info:
     * **Base URL:** `/api/v1` (`API_PREFIX`). Locally `http://localhost:4000/api/v1`.
     * **Authentication:** `Authorization: Bearer <JWT>` from `POST /auth/register` or `POST /auth/login`
       (HS256, 7 days, no refresh token). Routes marked *public* need no token. See `guides/authentication.md`.
+    * **Owner check:** the nine `/public/*` operations (tag *Owner check*, REV-254 to REV-259) are the public check a
+      business owner runs on their own site. They need no account: the captcha, the view token, the confirmation token
+      and the withdrawal token are the credentials, and every one is rate limited (see `guides/concepts.md`).
     * **Studios (tenants):** every lead, MVP, campaign and event belongs to the caller's studio. A record of another
       studio answers the same `404` as a missing one.
     * **Roles:** `owner` (everything, plus members), `operator` (reads and writes), `viewer` (reads only; every
@@ -64,6 +67,8 @@ tags:
     description: Masked listing of open lots for every studio member (REV-233)
   - name: Admin
     description: Platform administrator only (REV-232). Platform audits of businesses no studio owns yet, and lots
+  - name: Owner check
+    description: A business owner's public check of their own site, address confirmation, consent and withdrawal; no account (REV-254 to REV-259)
 
 paths:
   /health:
@@ -131,7 +136,21 @@ paths:
                   organization: { id: 673f1b2c9d4e5a0012ab34ce, name: Pixel Studio }
                   role: owner
         '400': { $ref: '#/components/responses/ValidationError' }
-        '403': { $ref: '#/components/responses/InvitationEmailMismatch' }
+        '403':
+          description: |
+            `INVITATION_EMAIL_MISMATCH` (the invitation is for another address), or `REGISTRATION_CLOSED` (REV-211): the
+            server runs with `REGISTRATION_MODE=invite` and the body has no `invitationToken`. The closed check runs after
+            body validation and before the limiter, so a closed attempt uses no budget.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                mismatch:
+                  summary: The invitation is for another address
+                  value: { success: false, error: { code: INVITATION_EMAIL_MISMATCH, message: This invitation is for another email address } }
+                closed:
+                  summary: Sign-up is closed
+                  value: { success: false, error: { code: REGISTRATION_CLOSED, message: Sign-up is by invitation only } }
         '404': { $ref: '#/components/responses/InvitationNotFound' }
         '409':
           description: '`EMAIL_TAKEN`: an account with this email exists (any letter case)'
@@ -140,6 +159,26 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
               example: { success: false, error: { code: EMAIL_TAKEN, message: An account with this email already exists } }
         '410': { $ref: '#/components/responses/InvitationExpired' }
+        '429':
+          description: |
+            `RATE_LIMITED` (REV-211): more than `AUTH_REGISTER_RATE_LIMIT` (5) sign-ups from this address in
+            `AUTH_REGISTER_RATE_WINDOW_SECONDS` (3600 s); `details.retryAfterSeconds`
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds until the window ends }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: RATE_LIMITED, message: 'Too many requests, try again later', details: { retryAfterSeconds: 2400 } }
+        '503':
+          description: '`AUTH_UNAVAILABLE` (REV-211): the limit store (Redis) is not ready or did not answer in 500 ms; sign-up fails closed'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example: { success: false, error: { code: AUTH_UNAVAILABLE, message: Sign-up is temporarily unavailable } }
 
   /auth/login:
     post:
@@ -168,6 +207,21 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
               example: { success: false, error: { code: INVALID_CREDENTIALS, message: Email or password is incorrect } }
+        '429':
+          description: |
+            `RATE_LIMITED` (REV-211): more than `AUTH_LOGIN_RATE_LIMIT` (20) sign-in attempts from this address in
+            `AUTH_LOGIN_RATE_WINDOW_SECONDS` (300 s); `details.retryAfterSeconds`. Unlike sign-up, this limiter fails
+            open: a limit store failure is logged and the request goes on.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds until the window ends }
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: RATE_LIMITED, message: 'Too many requests, try again later', details: { retryAfterSeconds: 120 } }
 
   /auth/me:
     get:
@@ -2018,6 +2072,55 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /admin/platform-emails:
+    get:
+      tags: [Admin]
+      operationId: listPlatformEmails
+      summary: List the platform's simulated outbox, newest first
+      description: |
+        Platform administrators only (REV-255). The messages the platform itself "sends", today the owner's confirmation
+        email (`OWNER_CONFIRMATION`). Delivery is simulated (REV-221): each message is recorded here with
+        `deliveryMode: SIMULATED` and nothing is delivered. Text only; no HTML is returned.
+
+        **Known risk:** the raw confirmation and withdrawal links are readable here (spec.md 3.14.10), so the route is
+        for platform administrators only and the messages are not shown to studios.
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: A page of messages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data, pagination]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PlatformEmail' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+              example:
+                success: true
+                data:
+                  - id: 6757c2d09d4e5a0012ab3601
+                    kind: OWNER_CONFIRMATION
+                    deliveryMode: SIMULATED
+                    from: Revamp <no-reply@revamp.example>
+                    to: info@smile-dental.example
+                    subject: Confirm your address
+                    text: 'Open this link to confirm that you speak for smile-dental.example: https://app.revamp.example/check/confirm#Vm2Xb9rD5tK1cY7nQ3eW8uJ4hL0pA6sGzF1oI2iU5tE'
+                    createdAt: '2026-12-10T10:20:00.000Z'
+                pagination: { total: 1, page: 1, limit: 20, totalPages: 1 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /admin/simulations:
     post:
       tags: [Admin]
@@ -2177,10 +2280,534 @@ paths:
             application/javascript:
               schema: { type: string }
 
+  /public/checks:
+    post:
+      tags: [Owner check]
+      operationId: createOwnerCheck
+      summary: Start a check of the owner's own site
+      description: |
+        Public (REV-254): no account; the Cloudflare Turnstile `captchaToken` in the body is the credential. Starts or
+        reuses the platform audit of the site and records the owner's request. The raw `viewToken` is returned **once**
+        (only its hash is stored); it is the credential of every later `/public/checks/{viewToken}` call.
+
+        Order of steps: the body is validated, then the per-IP limit (`public-check-ip`, `PUBLIC_CHECK_RATE_LIMIT`, 5 per
+        `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 s), then the captcha, then the per-domain limit (`public-check-domain`,
+        `PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, 3 per `PUBLIC_CHECK_DOMAIN_RATE_WINDOW_SECONDS`, 86400 s), then the service. A `400`
+        therefore uses no budget. The per-IP budget is shared with the confirmation, retry and consent calls.
+
+        Only the site's origin is kept. The port must be 80, 443 or none, user info is refused, and the host name must
+        resolve only to public addresses. When the limiter store is down the route answers `503 CHECKS_UNAVAILABLE` (it
+        fails closed). The captcha is never skipped: without `TURNSTILE_SECRET_KEY` the route answers
+        `503 CAPTCHA_NOT_CONFIGURED`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../schemas/requests.yaml#/CreateOwnerCheck' }
+            example:
+              url: https://smile-dental.example
+              niche: dental
+              city: Vilnius
+              captchaToken: 0.Zk3f9Wm1qT8vXb2nLpR5sYc7dHjA4uEgKoNi6wQ
+      responses:
+        '201':
+          description: The request is recorded; `data.viewToken` is shown once
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/OwnerCheckCreated' }
+              example:
+                success: true
+                data:
+                  viewToken: q3Vb8kX0aZ1yW2cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV
+                  status: AUDITING
+                  domain: smile-dental.example
+                  niche: dental
+                  city: Vilnius
+                  expiresAt: '2026-12-17T10:15:00.000Z'
+                  audit: { status: QUEUED, measurementErrors: [] }
+        '400':
+          description: |
+            `VALIDATION_ERROR` (a Zod failure, "The URL is not valid", or "The site address could not be found" when the
+            name did not resolve) or `CAPTCHA_FAILED` ("The captcha could not be verified")
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                validation:
+                  summary: The address is not valid
+                  value: { success: false, error: { code: VALIDATION_ERROR, message: The URL is not valid } }
+                notFound:
+                  summary: The name did not resolve
+                  value: { success: false, error: { code: VALIDATION_ERROR, message: The site address could not be found } }
+                captcha:
+                  summary: Turnstile refused the token
+                  value: { success: false, error: { code: CAPTCHA_FAILED, message: The captcha could not be verified } }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503':
+          description: |
+            `CHECKS_UNAVAILABLE` (the limiter store is down), `CAPTCHA_NOT_CONFIGURED` (no `TURNSTILE_SECRET_KEY`),
+            `CAPTCHA_UNAVAILABLE` (Turnstile could not be reached) or `AUDIT_QUEUE_UNAVAILABLE` (no request is written and
+            the audit id is not in `details`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                limiter:
+                  summary: The limiter store is down
+                  value: { success: false, error: { code: CHECKS_UNAVAILABLE, message: Checks are temporarily unavailable } }
+                notConfigured:
+                  summary: No captcha secret
+                  value: { success: false, error: { code: CAPTCHA_NOT_CONFIGURED, message: 'The check is not available: the captcha is not configured' } }
+                captchaDown:
+                  summary: Turnstile is unreachable
+                  value: { success: false, error: { code: CAPTCHA_UNAVAILABLE, message: 'The captcha could not be verified; try again' } }
+                queue:
+                  summary: The audit was not queued
+                  value: { success: false, error: { code: AUDIT_QUEUE_UNAVAILABLE, message: 'The audit could not be queued; try again' } }
+
+  /public/captcha:
+    get:
+      tags: [Owner check]
+      operationId: getOwnerCaptchaConfig
+      summary: The Turnstile site key for the check form
+      description: |
+        Public (REV-259). The key is read at run time, so the web images do not carry it. Uses the view limiter
+        (`public-view-ip`, `PUBLIC_VIEW_RATE_LIMIT`, 120 per 3600 s). Without the site key **or** the secret the check
+        cannot work, so the route answers `503 CAPTCHA_NOT_CONFIGURED`; the captcha is never skipped.
+      security: []
+      responses:
+        '200':
+          description: The widget's site key
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/OwnerCaptchaConfig' }
+              example: { success: true, data: { siteKey: 0x4AAAAAAAexample0SiteKey } }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503':
+          description: '`CAPTCHA_NOT_CONFIGURED` (the site key or the secret is missing) or `CHECKS_UNAVAILABLE` (the limiter store is down)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                notConfigured:
+                  summary: No site key or secret
+                  value: { success: false, error: { code: CAPTCHA_NOT_CONFIGURED, message: Checks are not available } }
+                limiter:
+                  summary: The limiter store is down
+                  value: { success: false, error: { code: CHECKS_UNAVAILABLE, message: Checks are temporarily unavailable } }
+
+  /public/checks/{viewToken}:
+    parameters:
+      - $ref: '#/components/parameters/ViewToken'
+    get:
+      tags: [Owner check]
+      operationId: getOwnerCheck
+      summary: Read the owner's request
+      description: |
+        Public (REV-254 to REV-259). The view token is the credential: whoever holds the link sees the request, so it is
+        shown to the person who made the check and nobody else. Uses the view limiter (`public-view-ip`,
+        `PUBLIC_VIEW_RATE_LIMIT`, 120 per 3600 s). The answer never names a studio, a right, a lot or a refund.
+      security: []
+      responses:
+        '200':
+          description: The request as the owner sees it
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/OwnerCheckView' }
+              example:
+                success: true
+                data:
+                  status: AUDITED
+                  domain: smile-dental.example
+                  niche: dental
+                  city: Vilnius
+                  expiresAt: '2026-12-17T10:15:00.000Z'
+                  audit:
+                    status: COMPLETED
+                    scores: { total: 54, performance: 41, accessibility: 63, standards: 58, design: 52 }
+                    webVitals: { lcp: 4180, cls: 0.21 }
+                    measurementErrors: []
+                    completedAt: '2026-12-10T10:17:40.000Z'
+                  contactOptions: { siteEmail: info@smile-dental.example, domain: smile-dental.example }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/OwnerRequestNotFound' }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503': { $ref: '#/components/responses/ChecksUnavailable' }
+
+  /public/checks/{viewToken}/confirmations:
+    parameters:
+      - $ref: '#/components/parameters/ViewToken'
+    post:
+      tags: [Owner check]
+      operationId: requestOwnerConfirmation
+      summary: Ask for the confirmation email
+      description: |
+        Public (REV-255). The view token is the credential. The address is trimmed, lowercased and its domain converted to
+        punycode; anything that is not a plain address is a `400`. It must belong to the business: the address found on the
+        site, or an address at the business domain or a subdomain of it. A free-mail domain never counts as the business
+        domain.
+
+        Order: params, body, per-IP limit (`public-check-ip`, shared with the other check calls), then the state check and
+        the address rule, then the per-request and per-address limits (`owner-confirm-req`, `owner-confirm-addr`,
+        `OWNER_CONFIRM_RATE_LIMIT`, 3 per `OWNER_CONFIRM_RATE_WINDOW_SECONDS`, 86400 s), then the write. The last two count
+        only attempts that passed the state check and the address rule, so a refused attempt cannot use up another
+        owner's budget.
+
+        The message is **recorded in the simulated platform outbox, not delivered** (REV-221 exception); the platform
+        administrator reads it at `GET /admin/platform-emails`. A repeat from `CONFIRMATION_SENT` is a resend: a new token
+        replaces the old one. The link in the message carries the single-use token that `POST /public/confirm` takes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../schemas/requests.yaml#/CreateOwnerConfirmation' }
+            example: { email: info@smile-dental.example }
+      responses:
+        '201':
+          description: The confirmation message is recorded in the simulated outbox
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/OwnerConfirmationRecorded' }
+              example:
+                success: true
+                data:
+                  status: CONFIRMATION_SENT
+                  confirmation: { email: info@smile-dental.example, expiresAt: '2026-12-11T10:20:00.000Z' }
+        '400':
+          description: '`VALIDATION_ERROR` (a bad body or token) or `OWNER_ADDRESS_NOT_ALLOWED` ("This address does not belong to the business")'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                address:
+                  summary: The address is not the business's
+                  value: { success: false, error: { code: OWNER_ADDRESS_NOT_ALLOWED, message: This address does not belong to the business } }
+                validation:
+                  summary: Not a plain address
+                  value: { success: false, error: { code: VALIDATION_ERROR, message: 'email: Invalid email address' } }
+        '404': { $ref: '#/components/responses/OwnerRequestNotFound' }
+        '409':
+          description: '`OWNER_REQUEST_WRONG_STATE`: a confirmation is taken only from `AUDITED` and `CONFIRMATION_SENT`; `details.status`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: OWNER_REQUEST_WRONG_STATE, message: This check cannot take a confirmation now, details: { status: AUDITING } }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503': { $ref: '#/components/responses/ChecksUnavailable' }
+
+  /public/checks/{viewToken}/preview/retry:
+    parameters:
+      - $ref: '#/components/parameters/ViewToken'
+    post:
+      tags: [Owner check]
+      operationId: retryOwnerPreview
+      summary: Retry a failed prototype
+      description: |
+        Public (REV-256). The view token is the credential; there is no body. Uses the per-IP limit (`public-check-ip`,
+        shared with the other check calls). Only a `FAILED` preview is retried, never one that failed on `demo_data`,
+        and at most `OWNER_PREVIEW_MAX_ATTEMPTS` (3) generations are made for one request. A second call while the preview
+        is `QUEUED` is also a `409`.
+      security: []
+      responses:
+        '202':
+          description: The prototype is queued again
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/OwnerPreviewView' }
+              example: { success: true, data: { status: QUEUED, attempts: 1, canRetry: false } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/OwnerRequestNotFound' }
+        '409':
+          description: |
+            `OWNER_PREVIEW_RETRY_LIMIT` (`details.attempts`) or `OWNER_PREVIEW_NOT_RETRYABLE` (`details.status`; there are
+            no `details` when the request is `WITHDRAWN`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                limit:
+                  summary: Three generations were used
+                  value:
+                    success: false
+                    error: { code: OWNER_PREVIEW_RETRY_LIMIT, message: The prototype was already tried the most times allowed, details: { attempts: 3 } }
+                notRetryable:
+                  summary: The preview is not FAILED
+                  value:
+                    success: false
+                    error: { code: OWNER_PREVIEW_NOT_RETRYABLE, message: The prototype cannot be retried now, details: { status: QUEUED } }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503':
+          description: '`OWNER_PREVIEW_QUEUE_UNAVAILABLE` (the attempt is not counted) or `CHECKS_UNAVAILABLE` (the limiter store is down)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                queue:
+                  summary: The prototype was not queued
+                  value: { success: false, error: { code: OWNER_PREVIEW_QUEUE_UNAVAILABLE, message: The prototype could not be queued. Try again in a moment. } }
+                limiter:
+                  summary: The limiter store is down
+                  value: { success: false, error: { code: CHECKS_UNAVAILABLE, message: Checks are temporarily unavailable } }
+
+  /public/checks/{viewToken}/consent:
+    parameters:
+      - $ref: '#/components/parameters/ViewToken'
+    post:
+      tags: [Owner check]
+      operationId: consentToOwnerCheck
+      summary: Consent to one studio contacting the owner
+      description: |
+        Public (REV-257; text `v2` since REV-259). The view token is the credential; no captcha. Uses the per-IP limit
+        (`public-check-ip`, shared with the other check calls). Consent is allowed only from `CONFIRMED`. The body must name
+        the current consent text (`textVersion`), which `consentOffer` of `GET /public/checks/{viewToken}` shows.
+
+        The answer is the owner's view whatever the consent did, and never names a lot, a right or a studio. A repeat on
+        `CONSENTED` is the same `200`. The withdrawal link goes to the confirmed address (see
+        `POST /public/withdrawals`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../schemas/requests.yaml#/OwnerConsent' }
+            example: { accepted: true, textVersion: v2 }
+      responses:
+        '200':
+          description: The request after the consent
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/OwnerCheckView' }
+              example:
+                success: true
+                data:
+                  status: CONSENTED
+                  domain: smile-dental.example
+                  niche: dental
+                  city: Vilnius
+                  expiresAt: '2026-12-17T10:15:00.000Z'
+                  audit: { status: COMPLETED, scores: { total: 54 }, measurementErrors: [], completedAt: '2026-12-10T10:17:40.000Z' }
+                  consent:
+                    at: '2026-12-10T10:40:00.000Z'
+                    textVersion: v2
+                    email: info@smile-dental.example
+                    text: 'I speak for this business and I ask Revamp to pass my request to one web design studio. Exactly one studio will be able to contact me, only at info@smile-dental.example, about a new website.'
+                  canWithdraw: true
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/OwnerRequestNotFound' }
+        '409':
+          description: |
+            `OWNER_CONSENT_NOT_ALLOWED` (`details.status`), `OWNER_CONSENT_TEXT_OUTDATED` (`details.textVersion` is the
+            current version) or `OWNER_CONSENT_UNAVAILABLE` (the check cannot be offered to a studio)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                notAllowed:
+                  summary: The address is not confirmed yet
+                  value:
+                    success: false
+                    error: { code: OWNER_CONSENT_NOT_ALLOWED, message: This request cannot take a consent now, details: { status: AUDITED } }
+                outdated:
+                  summary: The text changed
+                  value:
+                    success: false
+                    error: { code: OWNER_CONSENT_TEXT_OUTDATED, message: 'The consent text changed; read the current one', details: { textVersion: v2 } }
+                unavailable:
+                  summary: Nothing to offer
+                  value: { success: false, error: { code: OWNER_CONSENT_UNAVAILABLE, message: This check cannot be offered to a studio } }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503': { $ref: '#/components/responses/ChecksUnavailable' }
+
+  /public/withdrawals/lookup:
+    post:
+      tags: [Owner check]
+      operationId: lookupOwnerWithdrawal
+      summary: Show the state of a consent behind a withdrawal link
+      description: |
+        Public (REV-258). The withdrawal token from the emailed link (`/check/withdraw#<token>`) is the credential. It goes
+        in the **body**, never the path, so it never reaches an access log (REV-259). **The view token cannot withdraw**: it
+        is refused here, because its holder may not be the owner. Uses the withdrawal limiter (`owner-withdrawal-ip`,
+        `PUBLIC_VIEW_RATE_LIMIT`, 120 per 3600 s; a separate budget, so a link keeps working for an owner who used up the
+        check budget). Changes nothing.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../schemas/requests.yaml#/OwnerWithdrawalToken' }
+            example: { token: Hn4Wc7yT1uQ9dB3zK6mR0xJ5pL8vE2aGfS1oN4iU7tY }
+      responses:
+        '200':
+          description: The state of the consent
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/OwnerWithdrawalView' }
+              example: { success: true, data: { state: CONSENTED, domain: smile-dental.example, consentedAt: '2026-12-10T10:40:00.000Z' } }
+        '400': { $ref: '#/components/responses/OwnerWithdrawalInvalid' }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503': { $ref: '#/components/responses/ChecksUnavailable' }
+
+  /public/withdrawals:
+    post:
+      tags: [Owner check]
+      operationId: withdrawOwnerConsent
+      summary: Withdraw the consent
+      description: |
+        Public (REV-258). Same credential, body and limiter as `POST /public/withdrawals/lookup`: only the token of the
+        emailed link, in the body. After a withdrawal no studio contacts the owner through Revamp. A repeat is the same
+        `200` and writes nothing.
+
+        The answer never says whether a right ended, a refund was written or a lot was withdrawn.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../schemas/requests.yaml#/OwnerWithdrawalToken' }
+            example: { token: Hn4Wc7yT1uQ9dB3zK6mR0xJ5pL8vE2aGfS1oN4iU7tY }
+      responses:
+        '200':
+          description: The consent is withdrawn
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: '#/components/schemas/OwnerWithdrawalView' }
+              example:
+                success: true
+                data: { state: WITHDRAWN, domain: smile-dental.example, consentedAt: '2026-12-10T10:40:00.000Z', withdrawnAt: '2026-12-11T08:05:00.000Z' }
+        '400': { $ref: '#/components/responses/OwnerWithdrawalInvalid' }
+        '409':
+          description: '`OWNER_WITHDRAWAL_NOT_ALLOWED`: the request has no consent to withdraw; `details.status`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                success: false
+                error: { code: OWNER_WITHDRAWAL_NOT_ALLOWED, message: This request has no consent to withdraw, details: { status: CONFIRMED } }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503': { $ref: '#/components/responses/ChecksUnavailable' }
+
+  /public/confirm:
+    post:
+      tags: [Owner check]
+      operationId: confirmOwnerAddress
+      summary: Confirm the owner's address
+      description: |
+        Public (REV-255). The single-use confirmation token from the emailed link is the credential; it goes in the body.
+        Uses the view limiter (`public-view-ip`, `PUBLIC_VIEW_RATE_LIMIT`, 120 per 3600 s). The request moves to
+        `CONFIRMED` and the owner's prototype is queued; a queue failure never fails the confirmation (the owner can
+        retry the prototype with `POST /public/checks/{viewToken}/preview/retry`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../schemas/requests.yaml#/ConfirmOwnerAddress' }
+            example: { token: Vm2Xb9rD5tK1cY7nQ3eW8uJ4hL0pA6sGzF1oI2iU5tE }
+      responses:
+        '200':
+          description: The address is confirmed
+          headers:
+            RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+            RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: { type: string, enum: [CONFIRMED] }
+              example: { success: true, data: { status: CONFIRMED } }
+        '400':
+          description: |
+            `VALIDATION_ERROR`, or `OWNER_CONFIRMATION_INVALID`: the link is unknown, expired, already used or in the wrong
+            state (one answer for all of them, so the link reveals nothing)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                invalid:
+                  summary: The link is not valid
+                  value: { success: false, error: { code: OWNER_CONFIRMATION_INVALID, message: This confirmation link is not valid } }
+        '429': { $ref: '#/components/responses/PublicRateLimited' }
+        '503': { $ref: '#/components/responses/ChecksUnavailable' }
+
 components:
   headers:
     RateLimitLimit:
-      description: Requests allowed per studio in the window
+      description: Requests allowed per key in the window (the studio on `/lots`, the client address on public and auth routes)
       schema: { type: integer }
     RateLimitRemaining:
       description: Requests left in the current window
@@ -2220,6 +2847,12 @@ components:
       required: true
       description: BullMQ job id returned by `POST /discovery`
       schema: { type: string }
+    ViewToken:
+      name: viewToken
+      in: path
+      required: true
+      description: The owner's view token, returned once by `POST /public/checks` (32 random bytes as base64url, 43 characters)
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
     TrackingToken:
       name: token
       in: path
@@ -2364,6 +2997,41 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    PublicRateLimited:
+      description: |
+        `RATE_LIMITED`: the client address (or, for a confirmation, the request or the address) used its requests for this
+        window; `details.retryAfterSeconds`. Every answer a limiter lets through also carries `RateLimit-Limit` and
+        `RateLimit-Remaining`.
+      headers:
+        Retry-After: { schema: { type: integer }, description: Seconds until the window ends }
+        RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: RATE_LIMITED, message: 'Too many requests, try again later', details: { retryAfterSeconds: 1800 } }
+    ChecksUnavailable:
+      description: '`CHECKS_UNAVAILABLE`: the limit store (Redis) is not ready or did not answer in 500 ms; the request is refused, not let through'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: CHECKS_UNAVAILABLE, message: Checks are temporarily unavailable } }
+    OwnerRequestNotFound:
+      description: '`OWNER_REQUEST_NOT_FOUND`: an unknown token and an expired request get the same answer'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: OWNER_REQUEST_NOT_FOUND, message: Check not found } }
+    OwnerWithdrawalInvalid:
+      description: |
+        `VALIDATION_ERROR`, or `OWNER_WITHDRAWAL_INVALID`: an unknown or replaced withdrawal token (one answer for both).
+        The view token is not a withdrawal token and gets the same answer.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: OWNER_WITHDRAWAL_INVALID, message: This withdrawal link is not valid } }
 
   schemas:
     ObjectId:
@@ -2414,6 +3082,8 @@ components:
         - UNAUTHENTICATED
         - INVALID_CREDENTIALS
         - EMAIL_TAKEN
+        - REGISTRATION_CLOSED
+        - AUTH_UNAVAILABLE
         - FORBIDDEN
         - ALREADY_MEMBER
         - LAST_OWNER
@@ -2444,6 +3114,22 @@ components:
         - RESERVATION_NOT_FOUND
         - RESERVATION_NOT_PENDING
         - INVALID_WEBHOOK_SIGNATURE
+        - CAPTCHA_NOT_CONFIGURED
+        - CAPTCHA_FAILED
+        - CAPTCHA_UNAVAILABLE
+        - CHECKS_UNAVAILABLE
+        - OWNER_REQUEST_NOT_FOUND
+        - OWNER_ADDRESS_NOT_ALLOWED
+        - OWNER_REQUEST_WRONG_STATE
+        - OWNER_CONFIRMATION_INVALID
+        - OWNER_PREVIEW_NOT_RETRYABLE
+        - OWNER_PREVIEW_RETRY_LIMIT
+        - OWNER_PREVIEW_QUEUE_UNAVAILABLE
+        - OWNER_CONSENT_NOT_ALLOWED
+        - OWNER_CONSENT_TEXT_OUTDATED
+        - OWNER_CONSENT_UNAVAILABLE
+        - OWNER_WITHDRAWAL_INVALID
+        - OWNER_WITHDRAWAL_NOT_ALLOWED
         - SCAN_ALREADY_ACTIVE
         - SCAN_TOO_RECENT
         - RELEASE_TIME_NOT_ALLOWED
@@ -2875,31 +3561,14 @@ components:
         leadId: { $ref: '#/components/schemas/ObjectId', description: Absent on a platform audit (REV-232) }
         businessId: { $ref: '#/components/schemas/ObjectId' }
         status: { type: string, enum: [QUEUED, PROCESSING, COMPLETED, FAILED] }
-        scores:
-          type: object
-          description: Pillar scores 0–100; `total` is weighted over the pillars that were measured
-          properties:
-            total: { type: number }
-            performance: { type: number }
-            accessibility: { type: number }
-            standards: { type: number }
-            design: { type: number, description: Absent when the design critique is the templated fallback }
-          required: [total]
-        webVitals:
-          type: object
-          properties:
-            lcp: { type: number, description: 'Largest Contentful Paint, ms (buffered PerformanceObserver, no Lighthouse)' }
-            cls: { type: number, description: Cumulative Layout Shift }
+        scores: { $ref: '#/components/schemas/AuditScores' }
+        webVitals: { $ref: '#/components/schemas/WebVitals' }
         standardsChecks: { type: object, additionalProperties: true, description: 'HTTPS, viewport, meta description, single H1, …' }
         a11ySummary: { type: object, additionalProperties: true }
         axeViolations: { type: array, items: { type: object, additionalProperties: true } }
         measurementErrors:
           type: array
-          items:
-            type: object
-            properties:
-              measurement: { type: string, enum: [performance, accessibility, standards, design] }
-              message: { type: string }
+          items: { $ref: '#/components/schemas/MeasurementError' }
         designCritique: { type: object, additionalProperties: true, description: 'Vision model''s critique (validated by `DesignCritiqueOutputSchema`)' }
         extractedBrandTokens: { type: object, additionalProperties: true }
         extractedContacts: { type: object, additionalProperties: true, description: 'Phones, emails, address found in the DOM by code' }
@@ -2918,6 +3587,161 @@ components:
         errorMessage: { type: string }
         createdAt: { type: string, format: date-time }
         completedAt: { type: string, format: date-time }
+
+    AuditScores:
+      type: object
+      description: Pillar scores 0–100; `total` is weighted over the pillars that were measured. Mirrors `IAuditScores`.
+      required: [total]
+      properties:
+        total: { type: number }
+        performance: { type: number }
+        accessibility: { type: number }
+        standards: { type: number }
+        design: { type: number, description: Absent when the design critique is the templated fallback }
+    WebVitals:
+      type: object
+      description: Read in the page by a buffered PerformanceObserver; no Lighthouse runs. Mirrors `IWebVitals`.
+      properties:
+        lcp: { type: number, description: 'Largest Contentful Paint, ms' }
+        cls: { type: number, description: Cumulative Layout Shift }
+    MeasurementError:
+      type: object
+      description: A measurement that failed; its value is absent from the audit. Mirrors `IMeasurementError`.
+      properties:
+        measurement: { type: string, enum: [performance, accessibility, standards, design] }
+        message: { type: string }
+
+    OwnerRequestStatus:
+      type: string
+      description: 'The states of an owner''s request; allowed moves are `OWNER_REQUEST_TRANSITIONS` in `@revamp/validation`. Mirrors `OwnerRequestStatus`.'
+      enum: [AUDITING, AUDITED, CONFIRMATION_SENT, CONFIRMED, CONSENTED, WITHDRAWN, FAILED, EXPIRED]
+    OwnerAuditSummary:
+      type: object
+      description: |
+        What the owner sees of the audit: only deterministic measurements, never a studio, a right or a lot.
+        Mirrors `IOwnerAuditSummary`.
+      required: [status, measurementErrors]
+      properties:
+        status: { type: string, enum: [QUEUED, PROCESSING, COMPLETED, FAILED] }
+        scores: { $ref: '#/components/schemas/AuditScores' }
+        webVitals: { $ref: '#/components/schemas/WebVitals' }
+        measurementErrors:
+          type: array
+          items: { $ref: '#/components/schemas/MeasurementError' }
+        completedAt: { type: string, format: date-time }
+        errorMessage: { type: string }
+    OwnerPreviewView:
+      type: object
+      description: |
+        What the owner sees of the prototype: never the stored error text, a studio, a lot or the storage key.
+        Mirrors `IOwnerPreviewView`.
+      required: [status, attempts, canRetry]
+      properties:
+        status: { type: string, enum: [QUEUED, WAITING, GENERATING, READY, FAILED, DELETED] }
+        url: { type: string, format: uri, description: Only while `READY` }
+        waitingUntil: { type: string, format: date-time, description: 'Only while `WAITING`: when the daily limit resets' }
+        attempts: { type: integer, description: Generations used so far (at most 3) }
+        canRetry: { type: boolean }
+        message: { type: string }
+    OwnerCheckView:
+      type: object
+      description: The owner's request as the public page shows it. Mirrors `IOwnerCheckView`.
+      required: [status, domain, niche, city, expiresAt, audit]
+      properties:
+        status: { $ref: '#/components/schemas/OwnerRequestStatus' }
+        domain: { type: string }
+        niche: { $ref: '#/components/schemas/Niche' }
+        city: { type: string }
+        expiresAt: { type: string, format: date-time }
+        audit: { $ref: '#/components/schemas/OwnerAuditSummary' }
+        contactOptions:
+          type: object
+          description: 'The addresses the owner may pick (REV-255); present from `AUDITED` on'
+          required: [domain]
+          properties:
+            siteEmail: { type: string, description: 'The address found on the site, if any' }
+            domain: { type: string, description: The business domain }
+        confirmation:
+          type: object
+          description: 'The address a confirmation was recorded for (REV-255); never the token'
+          required: [email, expiresAt]
+          properties:
+            email: { type: string }
+            expiresAt: { type: string, format: date-time }
+            confirmedAt: { type: string, format: date-time }
+        preview:
+          description: The prototype (REV-256); only from `CONFIRMED` on
+          allOf:
+            - $ref: '#/components/schemas/OwnerPreviewView'
+        consentOffer:
+          type: object
+          description: 'REV-257: only while `CONFIRMED`; the text is rendered with the confirmed address, exactly what is stored on consent'
+          required: [textVersion, text]
+          properties:
+            textVersion: { type: string, enum: [v1, v2] }
+            text: { type: string }
+        canConsent: { type: boolean, description: 'REV-257: present with `consentOffer`' }
+        consent:
+          type: object
+          description: 'REV-257: `CONSENTED` and `WITHDRAWN` only. Never a placement, lot, right or studio'
+          required: [at, textVersion, email, text]
+          properties:
+            at: { type: string, format: date-time }
+            textVersion: { type: string }
+            email: { type: string }
+            text: { type: string, description: The exact stored text (REV-259) }
+            withdrawnAt: { type: string, format: date-time }
+        canWithdraw:
+          type: boolean
+          description: 'REV-258: true only while `CONSENTED`; the page points the owner to the emailed withdrawal link (the view token cannot withdraw)'
+    OwnerCheckCreated:
+      description: The request plus the view token, shown once. Mirrors `IOwnerCheckCreated`.
+      allOf:
+        - $ref: '#/components/schemas/OwnerCheckView'
+        - type: object
+          required: [viewToken]
+          properties:
+            viewToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$', description: 'The credential of every `/public/checks/{viewToken}` call; only its hash is stored' }
+    OwnerCaptchaConfig:
+      type: object
+      description: Mirrors `IOwnerCaptchaConfig`.
+      required: [siteKey]
+      properties:
+        siteKey: { type: string, description: The Turnstile site key the browser renders its widget with }
+    OwnerConfirmationRecorded:
+      type: object
+      description: The message was recorded in the simulated outbox, not delivered. Mirrors `IOwnerConfirmationRecorded`.
+      required: [status, confirmation]
+      properties:
+        status: { type: string, enum: [CONFIRMATION_SENT] }
+        confirmation:
+          type: object
+          required: [email, expiresAt]
+          properties:
+            email: { type: string }
+            expiresAt: { type: string, format: date-time }
+    OwnerWithdrawalView:
+      type: object
+      description: Never a right, studio, lot or refund. Mirrors `IOwnerWithdrawalView`.
+      required: [state, domain]
+      properties:
+        state: { type: string, enum: [CONSENTED, WITHDRAWN, NOT_CONSENTED] }
+        domain: { type: string }
+        consentedAt: { type: string, format: date-time }
+        withdrawnAt: { type: string, format: date-time }
+    PlatformEmail:
+      type: object
+      description: A message of the platform's simulated outbox, text only. Mirrors `IPlatformEmailView`.
+      required: [id, kind, deliveryMode, from, to, subject, text, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/ObjectId' }
+        kind: { type: string, enum: [OWNER_CONFIRMATION] }
+        deliveryMode: { type: string, enum: [SIMULATED] }
+        from: { type: string }
+        to: { type: string }
+        subject: { type: string }
+        text: { type: string }
+        createdAt: { type: string, format: date-time }
 
     MvpCompletenessSummary:
       type: object

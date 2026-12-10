@@ -154,7 +154,20 @@ A lead has at most one `MvpProject` and one `EmailCampaign` (unique `leadId`), w
 
 ## Rate limits
 
-**Not implemented.** The API applies no request quota. The only throttling is on outgoing email: each approved send is delayed 15–45 s at random. Before a public deployment, `/auth/login` and `/auth/register` need a limiter, in the API or at the reverse proxy in front of it. Clients should still back off on `5xx` and `504`.
+Only the routes below are limited; the rest of the API applies no request quota. Outgoing email is also throttled: each approved send is delayed 15–45 s at random. A limited route counts requests in a fixed window in Redis. Every answer it lets through carries `RateLimit-Limit` and `RateLimit-Remaining`; over the limit it answers `429 RATE_LIMITED` with `Retry-After` and `details.retryAfterSeconds`. Validation runs first, so a `400` uses no budget.
+
+| Routes | Key | Default | Settings |
+| --- | --- | --- | --- |
+| `GET /lots` (REV-233) | the studio | 30 per 60 s | `LOT_LISTING_RATE_LIMIT`, `LOT_LISTING_RATE_WINDOW_SECONDS` |
+| `POST /auth/register` (REV-211) | client address | 5 per 3600 s | `AUTH_REGISTER_RATE_LIMIT`, `AUTH_REGISTER_RATE_WINDOW_SECONDS` |
+| `POST /auth/login` (REV-211) | client address | 20 per 300 s | `AUTH_LOGIN_RATE_LIMIT`, `AUTH_LOGIN_RATE_WINDOW_SECONDS` |
+| `POST /public/checks`, the confirmation, retry and consent calls (REV-254 to REV-257) | client address, **one shared budget** | 5 per 3600 s | `PUBLIC_CHECK_RATE_LIMIT`, `PUBLIC_CHECK_RATE_WINDOW_SECONDS` |
+| `POST /public/checks`, after the captcha | the site's domain | 3 per 86400 s | `PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, `PUBLIC_CHECK_DOMAIN_RATE_WINDOW_SECONDS` |
+| `GET /public/captcha`, `GET /public/checks/{viewToken}`, `POST /public/confirm` | client address | 120 per 3600 s | `PUBLIC_VIEW_RATE_LIMIT` |
+| `POST /public/withdrawals/lookup`, `POST /public/withdrawals` (REV-258) | client address, a separate budget so a withdrawal link keeps working | 120 per 3600 s | `PUBLIC_VIEW_RATE_LIMIT` |
+| `POST /public/checks/{viewToken}/confirmations` | the request, and the address (a hash, never the address); only attempts that passed the state and address rules count | 3 per 86400 s each | `OWNER_CONFIRM_RATE_LIMIT`, `OWNER_CONFIRM_RATE_WINDOW_SECONDS` |
+
+The limiters **fail closed**: when Redis is not ready or does not answer within 500 ms the request is refused with `503` (`LISTINGS_UNAVAILABLE`, `CHECKS_UNAVAILABLE` or `AUTH_UNAVAILABLE`), because the limit is the anti-abuse control. The one exception is sign-in, which fails open (a warning is logged) so an outage does not lock every operator out. Clients should also back off on `5xx` and `504`.
 
 ## Versioning
 

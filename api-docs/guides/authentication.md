@@ -30,6 +30,7 @@ These need no token. Each is public for a stated reason, and the list is enforce
 | `/track/*` | Called by email clients and by the published prototype pages, which have no session |
 | `POST /payments/webhook` | Stripe calls it; the `Stripe-Signature` header over the raw body is the credential (REV-234) |
 | `GET /mvp/preview/{slug}` | Loaded in an `<iframe>`, which cannot send a header; the random slug is the secret |
+| `/public/*` (nine routes, REV-254 to REV-259) | The owner check of a business owner, who has no account. The credential is the captcha (`POST /public/checks`), the view token (`/public/checks/{viewToken}…`, returned once), the single-use confirmation token (`POST /public/confirm`) or the withdrawal token of the emailed link (`/public/withdrawals*`). The confirmation and withdrawal tokens travel in the body, never the path, so they stay out of access logs. Every route is rate limited (see [concepts.md](concepts.md#rate-limits)) |
 
 ## Roles
 
@@ -77,5 +78,5 @@ An invitation works once and expires after 7 days (`410 INVITATION_EXPIRED`); cr
 * **Passwords** are 10–128 characters and stored as hashes; login answers the same `401 INVALID_CREDENTIALS` for a wrong password and an unknown email, and runs a dummy hash for unknown emails so timing does not reveal accounts.
 * **No email verification** at registration: whoever holds an invitation link can register the invited address. Send links privately.
 * **CORS:** only `CORS_ORIGIN` (the dashboard) may call the API from a browser; `/track/*` also accepts the demo storage and `https://{PREVIEW_DOMAIN}` with credentials, because `navigator.sendBeacon` always sends them.
-* **Rate limiting** is not implemented yet (see [concepts.md](concepts.md#rate-limits)); do not expose `/auth/login` to the internet without a limiting proxy.
+* **Rate limiting** (REV-211): `POST /auth/register` and `POST /auth/login` are limited per client address, and nginx limits `/api/v1/auth/` again in production (see [concepts.md](concepts.md#rate-limits)). Sign-up fails closed when the limit store is down (`503 AUTH_UNAVAILABLE`); sign-in fails open, so a Redis outage does not lock every operator out.
 * **Secrets** never travel in URLs except the one-time invitation token, the preview slug and the tracking token, which are random and scoped to one resource.

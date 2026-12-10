@@ -17,7 +17,7 @@ npm test               # весь набор Vitest
 
 | Что | Где |
 | --- | --- |
-| REST API | `apps/api/src` — Express, 66 операций в 17 файлах маршрутов |
+| REST API | `apps/api/src` — Express, 71 операция в 17 файлах маршрутов |
 | Фоновые обработчики | `apps/workers/src` — 8 очередей BullMQ: аудит сайта (Playwright), генерация MVP (LLM), публикация в S3, почта, поиск бизнесов, правки MVP, резервирования лотов |
 | Модели данных | `packages/db` — все Mongoose-схемы, логирование и метрики, общие для API и воркеров |
 | Контракты | `packages/shared-types` (типы, `QUEUE_NAMES`, `API_ERROR_CODES`, роли), `packages/validation` (Zod-схемы, машина состояний лида) |
@@ -106,13 +106,13 @@ flowchart LR
 * **REST** под `/api/v1`: ресурсы во множественном числе (`/leads`, `/audits`, `/lots`, `/interests`, `/reservations`), `GET` читает, `POST` создаёт, `PATCH`/`PUT` меняют, `DELETE` удаляет (30 GET, 30 POST, 2 PATCH, 1 PUT, 3 DELETE). Действия, которые не ложатся на CRUD, — подресурсы-глаголы через `POST`: `/outreach/:id/approve`, `/outreach/:id/reject`, `/lots/:id/reserve`.
 * Формат — **JSON** везде: тело запроса (`express.json`, лимит 10 МБ), ответ `{ success, data }`, ошибка `{ success: false, error }`. Исключения по природе: пиксель трекинга (`image/gif`), скрипт трекера, Prometheus-текст на `/metrics`, «сырое» тело вебхука Stripe (подпись считается по байтам).
 * **Пагинация** списков: `page`/`limit`, `totalPages`.
-* **Документация:** [`api-docs/reference/openapi.yaml`](api-docs/reference/openapi.yaml) (OpenAPI 3.0.3, 61 операция из 66; **не описаны** пять новых из E4: `POST /public/checks`, `GET /public/checks/:token`, `POST /public/checks/:token/confirmations`, `POST /public/confirm`, `GET /admin/platform-emails`), статический Redoc, руководства и примеры. Схемы тел генерируются из тех же Zod-схем, которыми API проверяет запрос. Подробно — [`api-documentation-expertise.md`](api-documentation-expertise.md).
+* **Документация:** [`api-docs/reference/openapi.yaml`](api-docs/reference/openapi.yaml) (OpenAPI 3.0.3, описаны все 71 операция; полноту проверяет `npm run docs:check-openapi`), статический Redoc, руководства и примеры. Схемы тел генерируются из тех же Zod-схем, которыми API проверяет запрос. Подробно — [`api-documentation-expertise.md`](api-documentation-expertise.md).
 
 ## 7. Глобальная обработка ошибок
 
 Один путь для всех ошибок (REV-63):
 
-1. Маршруты и сервисы бросают `AppError(statusCode, code, message, details?)`; коды берутся только из `API_ERROR_CODES` (`@revamp/shared-types`, 81 код) — без строк, придуманных на месте.
+1. Маршруты и сервисы бросают `AppError(statusCode, code, message, details?)`; коды берутся только из `API_ERROR_CODES` (`@revamp/shared-types`, 91 код) — без строк, придуманных на месте.
 2. Каждый асинхронный обработчик передаёт ошибку в `next(error)`; маршрут никогда не пишет JSON ошибки сам.
 3. `errorHandler` (`middlewares/errorHandler.ts`) — единственное место, которое отправляет ошибку:
 
@@ -193,7 +193,7 @@ flowchart LR
 | Падение на исключении | Нет: `errorHandler`, корректное завершение, сбои задач записываются |
 | Неверные HTTP-коды | Нет: 400/401/403/404/409/413/429/500/503 по ситуации, `201`/`202` при создании |
 | Расхождение базы и документации | Нет: словарь данных проверяется скриптом `npm run docs:check-dictionary`, схемы тел OpenAPI генерируются из кода |
-| Нет документации API | OpenAPI + руководства; **риск:** пять новых операций E4 не описаны |
+| Нет документации API | OpenAPI + руководства, описаны все 71 операция |
 | Плохое качество кода | TypeScript `strict` с `noUncheckedIndexedAccess`, ESLint в CI, 3 явных `any` на весь бэкенд; комментарии объясняют «почему» и ссылаются на тикет |
 | Неэффективные запросы | Индексы в схемах, `.lean()`, проекции, пагинация; подробно — `database-expertise.md` |
 | Захардкоженная конфигурация | Нет: `config/env.ts`; **риск:** dev-значения по умолчанию для S3 — production защищён `verify:env` и обязательными секретами |
@@ -214,7 +214,7 @@ flowchart LR
 | 3 | ORM | Есть | Mongoose 8 (ODM), схемы в `packages/db` |
 | 4 | Слоистая архитектура | Есть | Раздел 3; вынести обработчики `outreach`/`mvp` в сервисы — [REV-64](https://linear.app/revamp-proect/issue/REV-64) (Backlog) |
 | 5 | SOLID | Есть | Раздел 4 |
-| 6 | Описание API | Есть, с пробелом | OpenAPI 3.0.3, 61 операция из 66 (раздел 6) |
+| 6 | Описание API | Есть | OpenAPI 3.0.3, все 71 операция (раздел 6) |
 | 7 | Глобальная обработка ошибок | Есть | `AppError` + `errorHandler` (раздел 7) |
 | 8 | Структурированные логи | Есть | JSON-логи, `requestId` (раздел 8) |
 | 9 | Production-деплой, доступ внешних пользователей | Есть | https://2-29-178-216.sslip.io (Hetzner CX23, HTTPS, REV-211). Аккаунты по приглашению: эксперту нужна учётная запись |
@@ -232,6 +232,6 @@ flowchart LR
 
 1. **Показ на сервере:** аккаунт эксперта и данные; ключа LLM на сервере пока нет, поэтому генерация прототипов не работает.
 2. **SSRF в краулере:** закрыть REV-260 (раздел 9).
-3. **API-документация:** описать пять новых операций E4 (раздел 6).
+3. **API-документация:** готово (REV-263), все 71 операция описаны (раздел 6).
 
 Для максимальной оценки ближе всего: Grafana поверх уже работающего Prometheus (мониторинг), передача `requestId` в задачи BullMQ (трассировка), Loki и Alertmanager (логи и алерты). Асинхронное взаимодействие закрыто полностью.

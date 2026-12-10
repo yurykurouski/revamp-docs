@@ -27,7 +27,7 @@ api-docs/
 │   ├── authentication.md         # JWT, public routes, roles, studio isolation, invitations, security notes
 │   ├── concepts.md               # architecture, request lifecycle, lead lifecycle, async jobs, pagination,
 │   │                             # idempotency, rate limits, versioning, data conventions
-│   ├── errors.md                 # error structure, taxonomy of all 46 codes, recovery
+│   ├── errors.md                 # error structure, taxonomy of all 91 codes, recovery
 │   └── tutorial-lead-to-outreach.md
 ├── examples/
 │   ├── walkthrough.sh            # the tutorial as a runnable curl + jq script (stops before approval)
@@ -36,7 +36,7 @@ api-docs/
     └── generate-request-schemas.mjs
 ```
 
-The API at a glance: 58 operations on 53 paths in 14 groups (Health, Auth, Organization, Invitations, Leads, Audits, MVP, Outreach, Discovery, Tracking, Lots, Purchases, Interests, Admin), 12 of them public. Every route registered in `apps/api/src/routes` is in the reference.
+The API at a glance: 71 operations on 65 paths in 15 groups (Health, Auth, Organization, Invitations, Leads, Audits, MVP, Outreach, Discovery, Tracking, Owner check, Lots, Purchases, Interests, Admin), 22 of them public. Every route registered in `apps/api/src/routes` is in the reference, except `GET /metrics` (outside `/api/v1`, scraped by Prometheus, not part of the public API); `npm run docs:check-openapi` in Revamp-dev compares the two.
 
 ## Viewing the reference
 
@@ -52,7 +52,7 @@ The API at a glance: 58 operations on 53 paths in 14 groups (Health, Auth, Organ
 | --- | --- | --- |
 | Request bodies and queries | Zod schemas in `@revamp/validation`, which the API runs on every request | `schemas/requests.yaml` is **generated** from them (`tools/generate-request-schemas.mjs`); never edited by hand |
 | Response shapes | TypeScript interfaces in `@revamp/shared-types` (`ILead`, `IAudit`, `IMvpProject`, …) that the dashboard also compiles against | `components/schemas` in `openapi.yaml` mirror them by name (`Lead` ↔ `ILead`); each schema says which interface it mirrors |
-| Error codes | `API_ERROR_CODES` in `@revamp/shared-types` | The `ApiErrorCode` enum and `guides/errors.md` list the same 46 codes |
+| Error codes | `API_ERROR_CODES` in `@revamp/shared-types` | The `ApiErrorCode` enum and `guides/errors.md` list the same 91 codes |
 | Routes and guards | `apps/api/src/routes/*.ts`, `routes/index.ts` | Each path was written from its route file; public routes match `route-auth.spec.ts` |
 | Prose architecture | `blueprint.md` §5 (Russian, the system design document) | This set is the developer-facing English reference; `blueprint.md` §5 links here |
 
@@ -82,9 +82,12 @@ The API version is in the path (`/api/v1`); the specification version in `info.v
 When a ticket changes the API:
 
 1. Update the route and its Zod schema in Revamp-dev.
-2. Regenerate the request schemas (needs `zod-to-json-schema@3.23.5` and `js-yaml@4` installed next to the tool):
+2. Regenerate the request schemas. Run `npm run build:packages` in Revamp-dev first; its `node_modules` hold zod 4 and `js-yaml`, so nothing is installed in this repository (do not run `npm i` here: it would leave an untracked `node_modules`):
    ```bash
-   node tools/generate-request-schemas.mjs ../../Revamp-dev/packages/validation/dist/index.js schemas/requests.yaml
+   cd api-docs
+   NODE_PATH=<Revamp-dev>/node_modules node tools/generate-request-schemas.mjs \
+     <Revamp-dev>/packages/validation/dist/index.js schemas/requests.yaml
+   # expect: "40 request schemas written to schemas/requests.yaml"
    ```
 3. Edit `reference/openapi.yaml` (paths, responses, error codes) and the guide it affects.
 4. Lint, bundle, build:
@@ -92,6 +95,7 @@ When a ticket changes the API:
    cd reference && npx @redocly/cli@1 lint openapi.yaml && npx @redocly/cli@1 bundle openapi.yaml -o openapi.bundled.yaml && npx @redocly/cli@1 build-docs openapi.bundled.yaml -o index.html
    ```
 5. Add a line to `CHANGELOG.md` with the ticket.
+6. In Revamp-dev run `npm run docs:check-openapi` (REV-263; an absolute `REVAMP_OPENAPI_SPEC` in a worktree): it must report no missing and no extra operation. It is a local check, CI does not run it because this repository is not checked out there.
 
 ## Known gaps
 
@@ -101,4 +105,3 @@ When a ticket changes the API:
 | Deep nested audit objects (`standardsChecks`, `designCritique`, `extractedContent`, …) are summarised as open objects | Their inner fields are not in the reference | Their full shape is in `database-expertise.md` §4.2; generating from types would close it |
 | No contract test runs the spec against the live API | Examples are validated against the schemas, not against real responses | Add a Schemathesis or Dredd run to CI |
 | No hosted docs site or shared sandbox | Readers open `index.html` locally and run the API themselves | Publish `reference/` on GitHub Pages with the production deployment (REV-211) |
-| No rate limiting | Documented as missing; `/auth/login` must not be exposed as is | Add a limiter before going public |

@@ -2,6 +2,27 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.13.0] — 2026-12-10
+
+### Added
+- **Owner check (REV-254 to REV-259).** Nine public operations, tag *Owner check*, no account: the captcha, the view token, the confirmation token and the withdrawal token are the credentials.
+  - `POST /public/checks` (REV-254): start a check of the owner's own site; the view token is returned once. `400 CAPTCHA_FAILED`, `503 CAPTCHA_NOT_CONFIGURED`, `503 CAPTCHA_UNAVAILABLE`, `503 AUDIT_QUEUE_UNAVAILABLE`.
+  - `GET /public/captcha` (REV-259): the Turnstile site key.
+  - `GET /public/checks/{viewToken}` (REV-254 to REV-259): the owner's view of the request.
+  - `POST /public/checks/{viewToken}/confirmations` (REV-255): ask for the confirmation email (recorded in the simulated outbox, not delivered). `400 OWNER_ADDRESS_NOT_ALLOWED`, `409 OWNER_REQUEST_WRONG_STATE`.
+  - `POST /public/confirm` (REV-255): confirm the address with the single-use token. `400 OWNER_CONFIRMATION_INVALID`.
+  - `POST /public/checks/{viewToken}/preview/retry` (REV-256): retry a failed prototype. `409 OWNER_PREVIEW_NOT_RETRYABLE`, `409 OWNER_PREVIEW_RETRY_LIMIT`, `503 OWNER_PREVIEW_QUEUE_UNAVAILABLE`.
+  - `POST /public/checks/{viewToken}/consent` (REV-257, text `v2` since REV-259): consent to one studio contacting the owner. `409 OWNER_CONSENT_NOT_ALLOWED`, `409 OWNER_CONSENT_TEXT_OUTDATED`, `409 OWNER_CONSENT_UNAVAILABLE`.
+  - `POST /public/withdrawals/lookup` and `POST /public/withdrawals` (REV-258): the state of a consent and its withdrawal; the token of the emailed link goes in the body, the view token cannot withdraw. `400 OWNER_WITHDRAWAL_INVALID`, `409 OWNER_WITHDRAWAL_NOT_ALLOWED`.
+- `GET /admin/platform-emails` (REV-255, platform administrators): the platform's simulated outbox, newest first.
+- The 18 error codes the reference lacked: `REGISTRATION_CLOSED`, `AUTH_UNAVAILABLE`, `CAPTCHA_NOT_CONFIGURED`, `CAPTCHA_FAILED`, `CAPTCHA_UNAVAILABLE`, `CHECKS_UNAVAILABLE`, `OWNER_REQUEST_NOT_FOUND`, `OWNER_ADDRESS_NOT_ALLOWED`, `OWNER_REQUEST_WRONG_STATE`, `OWNER_CONFIRMATION_INVALID`, `OWNER_PREVIEW_NOT_RETRYABLE`, `OWNER_PREVIEW_RETRY_LIMIT`, `OWNER_PREVIEW_QUEUE_UNAVAILABLE`, `OWNER_CONSENT_NOT_ALLOWED`, `OWNER_CONSENT_TEXT_OUTDATED`, `OWNER_CONSENT_UNAVAILABLE`, `OWNER_WITHDRAWAL_INVALID`, `OWNER_WITHDRAWAL_NOT_ALLOWED`. `ApiErrorCode` now lists all 91 codes of `API_ERROR_CODES`.
+- Schemas `OwnerRequestStatus`, `OwnerAuditSummary`, `OwnerPreviewView`, `OwnerCheckView`, `OwnerCheckCreated`, `OwnerCaptchaConfig`, `OwnerConfirmationRecorded`, `OwnerWithdrawalView`, `PlatformEmail`, and the named `AuditScores`, `WebVitals`, `MeasurementError` that `Audit` now references. Request schemas `CreateOwnerCheck`, `OwnerViewTokenParams`, `CreateOwnerConfirmation`, `OwnerConsent`, `OwnerWithdrawalToken`, `ConfirmOwnerAddress`, `AdminPlatformEmailsQuery`; `schemas/requests.yaml` was regenerated with zod 4, which also adds the e-mail `pattern`, the date-time `pattern` and the safe-integer `maximum` its converter writes for the existing schemas (the API's validation is unchanged).
+- `guides/errors.md`, `guides/authentication.md` and `guides/concepts.md` describe the public routes, the new codes and the limiters.
+
+### Changed
+- `POST /auth/register` and `POST /auth/login` now document the answers REV-211 added: `403 REGISTRATION_CLOSED`, `429 RATE_LIMITED` and `503 AUTH_UNAVAILABLE` on sign-up, `429 RATE_LIMITED` on sign-in. This is documentation only; REV-263 changed no API behavior.
+- The `RateLimit-Limit` header text no longer says "per studio": public and auth routes limit per client address.
+
 ## [2.12.0] — 2026-11-29
 
 ### Changed
