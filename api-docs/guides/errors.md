@@ -179,12 +179,12 @@ Every `/admin/*` route answers `403 FORBIDDEN` to a user who is not a platform a
 
 ### Public owner check (REV-254 to REV-259)
 
-The nine `/public/*` routes need no token; the captcha, the view token and the confirmation token are the credentials. A malformed token is a plain `VALIDATION_ERROR`; an unknown one and an expired request get the same `404`, so a token cannot be probed. Validation runs before every limiter, so a `400` uses no budget.
+The nine `/public/*` routes need no token; the captcha, the view token, the single-use confirmation token and the withdrawal token of the emailed link are the credentials. A malformed token is a plain `VALIDATION_ERROR`. An unknown (or expired) view token answers `404 OWNER_REQUEST_NOT_FOUND`, so a view token cannot be probed; an unknown confirmation or withdrawal token answers `400` (`OWNER_CONFIRMATION_INVALID`, `OWNER_WITHDRAWAL_INVALID`) instead. Only body and parameter validation runs before the limiters, so a request that fails it uses no budget; the refusals that come later do count (a failed captcha, a service-level `VALIDATION_ERROR`, `OWNER_ADDRESS_NOT_ALLOWED`, and the two invalid-link codes), see [concepts.md](concepts.md#rate-limits).
 
 | Code | HTTP | When | `details` |
 | --- | --- | --- | --- |
 | `CAPTCHA_FAILED` | 400 | `POST /public/checks`: Turnstile refused the token. Get a new token from the widget and send again | — |
-| `CAPTCHA_NOT_CONFIGURED` | 503 | `POST /public/checks` or `GET /public/captcha`: the site key or the secret is missing. The captcha is never skipped. Not retryable until the server is configured | — |
+| `CAPTCHA_NOT_CONFIGURED` | 503 | `POST /public/checks`: the secret (`TURNSTILE_SECRET_KEY`) is missing; `GET /public/captcha`: the site key **or** the secret is missing. The captcha is never skipped. Not retryable until the server is configured | — |
 | `CAPTCHA_UNAVAILABLE` | 503 | `POST /public/checks`: Turnstile could not be reached; try again shortly | — |
 | `CHECKS_UNAVAILABLE` | 503 | Any `/public/*` call: the limit store (Redis) did not answer in 500 ms. The request is refused, not let through; retry shortly | — |
 | `OWNER_REQUEST_NOT_FOUND` | 404 | The view token is unknown or the request expired (the same answer for both) | — |

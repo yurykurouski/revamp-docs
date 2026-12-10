@@ -742,6 +742,9 @@ CreateOwnerConfirmation:
   properties:
     email:
       type: string
+      description: >-
+        The API trims the address, lowercases it and converts its domain to punycode before it checks it, so surrounding
+        spaces and capital letters are accepted; anything that is not a plain address is refused with 400.
   required:
     - email
 OwnerConsent:

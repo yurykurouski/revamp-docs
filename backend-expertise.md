@@ -103,7 +103,7 @@ flowchart LR
 
 ## 6. API
 
-* **REST** под `/api/v1`: ресурсы во множественном числе (`/leads`, `/audits`, `/lots`, `/interests`, `/reservations`), `GET` читает, `POST` создаёт, `PATCH`/`PUT` меняют, `DELETE` удаляет (30 GET, 30 POST, 2 PATCH, 1 PUT, 3 DELETE). Действия, которые не ложатся на CRUD, — подресурсы-глаголы через `POST`: `/outreach/:id/approve`, `/outreach/:id/reject`, `/lots/:id/reserve`.
+* **REST** под `/api/v1`: ресурсы во множественном числе (`/leads`, `/audits`, `/lots`, `/interests`, `/reservations`), `GET` читает, `POST` создаёт, `PATCH`/`PUT` меняют, `DELETE` удаляет (31 GET, 34 POST, 2 PATCH, 1 PUT, 3 DELETE). Действия, которые не ложатся на CRUD, — подресурсы-глаголы через `POST`: `/outreach/:id/approve`, `/outreach/:id/reject`, `/lots/:id/reserve`.
 * Формат — **JSON** везде: тело запроса (`express.json`, лимит 10 МБ), ответ `{ success, data }`, ошибка `{ success: false, error }`. Исключения по природе: пиксель трекинга (`image/gif`), скрипт трекера, Prometheus-текст на `/metrics`, «сырое» тело вебхука Stripe (подпись считается по байтам).
 * **Пагинация** списков: `page`/`limit`, `totalPages`.
 * **Документация:** [`api-docs/reference/openapi.yaml`](api-docs/reference/openapi.yaml) (OpenAPI 3.0.3, описаны все 71 операция; полноту проверяет `npm run docs:check-openapi`), статический Redoc, руководства и примеры. Схемы тел генерируются из тех же Zod-схем, которыми API проверяет запрос. Подробно — [`api-documentation-expertise.md`](api-documentation-expertise.md).

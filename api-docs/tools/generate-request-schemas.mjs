@@ -44,12 +44,22 @@ const dropOpenObjects = (node) => {
   }
 };
 
+// Rules a transform or refinement applies that JSON Schema cannot express; added as `description`, never as a constraint
+const DESCRIPTIONS = {
+  'CreateOwnerConfirmation.email':
+    'The API trims the address, lowercases it and converts its domain to punycode before it checks it, so surrounding spaces and capital letters are accepted; anything that is not a plain address is refused with 400.',
+};
+
 const out = {};
 for (const name of NAMES) {
   const schema = z.toJSONSchema(validation[name], { target: 'openapi-3.0', io: 'input', unrepresentable: 'any' });
   if (Object.keys(schema).filter((key) => key !== '$schema').length === 0) throw new Error(`${name} produced an empty schema`);
   delete schema.$schema;
   dropOpenObjects(schema);
+  for (const [key, text] of Object.entries(DESCRIPTIONS)) {
+    const [schemaName, property] = key.split('.');
+    if (schemaName === name.replace(/Schema$/, '')) schema.properties[property].description = text;
+  }
   out[name.replace(/Schema$/, '')] = schema;
 }
 

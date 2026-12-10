@@ -2111,10 +2111,25 @@ paths:
                   - id: 6757c2d09d4e5a0012ab3601
                     kind: OWNER_CONFIRMATION
                     deliveryMode: SIMULATED
-                    from: Revamp <no-reply@revamp.example>
+                    from: Revamp <no-reply@revampdemo.com>
                     to: info@smile-dental.example
-                    subject: Confirm your address
-                    text: 'Open this link to confirm that you speak for smile-dental.example: https://app.revamp.example/check/confirm#Vm2Xb9rD5tK1cY7nQ3eW8uJ4hL0pA6sGzF1oI2iU5tE'
+                    subject: Confirm your address for smile-dental.example
+                    text: |-
+                      Revamp checked the website of smile-dental.example.
+
+                      Open the link below to confirm that you speak for smile-dental.example. It opens your prototype.
+
+                      https://app.revamp.example/check/confirm#Vm2Xb9rD5tK1cY7nQ3eW8uJ4hL0pA6sGzF1oI2iU5tE
+
+                      Nothing is shared with any studio until you agree on the next page.
+
+                      The link works once and expires on 2026-12-11 10:20 UTC.
+
+                      If you did not ask for this, ignore this email.
+
+                      If you give consent and later change your mind, open this link to withdraw it. It keeps working.
+
+                      https://app.revamp.example/check/withdraw#Hn4Wc7yT1uQ9dB3zK6mR0xJ5pL8vE2aGfS1oN4iU7tY
                     createdAt: '2026-12-10T10:20:00.000Z'
                 pagination: { total: 1, page: 1, limit: 20, totalPages: 1 }
         '400': { $ref: '#/components/responses/ValidationError' }
@@ -2293,7 +2308,10 @@ paths:
         Order of steps: the body is validated, then the per-IP limit (`public-check-ip`, `PUBLIC_CHECK_RATE_LIMIT`, 5 per
         `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 s), then the captcha, then the per-domain limit (`public-check-domain`,
         `PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, 3 per `PUBLIC_CHECK_DOMAIN_RATE_WINDOW_SECONDS`, 86400 s), then the service. A `400`
-        therefore uses no budget. The per-IP budget is shared with the confirmation, retry and consent calls.
+        therefore uses no budget when the body fails Zod validation. A refusal after the per-IP limiter does count against
+        the per-IP budget: `CAPTCHA_FAILED` and the service's `VALIDATION_ERROR` ("The URL is not valid", "The site address
+        could not be found"); the latter also counts against the per-domain budget once the captcha passed. The per-IP
+        budget is shared with the confirmation, retry and consent calls.
 
         Only the site's origin is kept. The port must be 80, 443 or none, user info is refused, and the host name must
         resolve only to public addresses. When the limiter store is down the route answers `503 CHECKS_UNAVAILABLE` (it
@@ -2381,7 +2399,7 @@ paths:
       summary: The Turnstile site key for the check form
       description: |
         Public (REV-259). The key is read at run time, so the web images do not carry it. Uses the view limiter
-        (`public-view-ip`, `PUBLIC_VIEW_RATE_LIMIT`, 120 per 3600 s). Without the site key **or** the secret the check
+        (`public-view-ip`, `PUBLIC_VIEW_RATE_LIMIT`, 120 per `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 s). Without the site key **or** the secret the check
         cannot work, so the route answers `503 CAPTCHA_NOT_CONFIGURED`; the captcha is never skipped.
       security: []
       responses:
@@ -2423,7 +2441,7 @@ paths:
       description: |
         Public (REV-254 to REV-259). The view token is the credential: whoever holds the link sees the request, so it is
         shown to the person who made the check and nobody else. Uses the view limiter (`public-view-ip`,
-        `PUBLIC_VIEW_RATE_LIMIT`, 120 per 3600 s). The answer never names a studio, a right, a lot or a refund.
+        `PUBLIC_VIEW_RATE_LIMIT`, 120 per `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 s). The answer never names a studio, a right, a lot or a refund.
       security: []
       responses:
         '200':
@@ -2606,8 +2624,8 @@ paths:
         the current consent text (`textVersion`), which `consentOffer` of `GET /public/checks/{viewToken}` shows.
 
         The answer is the owner's view whatever the consent did, and never names a lot, a right or a studio. A repeat on
-        `CONSENTED` is the same `200`. The withdrawal link goes to the confirmed address (see
-        `POST /public/withdrawals`).
+        `CONSENTED` is the same `200`. Consent sends no email: the withdrawal link is in the confirmation email recorded
+        earlier for the confirmed address (see `POST /public/withdrawals`).
       security: []
       requestBody:
         required: true
@@ -2642,7 +2660,7 @@ paths:
                     at: '2026-12-10T10:40:00.000Z'
                     textVersion: v2
                     email: info@smile-dental.example
-                    text: 'I speak for this business and I ask Revamp to pass my request to one web design studio. Exactly one studio will be able to contact me, only at info@smile-dental.example, about a new website.'
+                    text: "I speak for this business and I ask Revamp to pass my request to one web design studio. Exactly one studio will be able to contact me, only at info@smile-dental.example, about a new website. The studio will give its name in its first email. I can withdraw this consent at any time with the withdrawal link in Revamp's confirmation email to that address; after that no studio will contact me through Revamp."
                   canWithdraw: true
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/OwnerRequestNotFound' }
@@ -2679,7 +2697,7 @@ paths:
         Public (REV-258). The withdrawal token from the emailed link (`/check/withdraw#<token>`) is the credential. It goes
         in the **body**, never the path, so it never reaches an access log (REV-259). **The view token cannot withdraw**: it
         is refused here, because its holder may not be the owner. Uses the withdrawal limiter (`owner-withdrawal-ip`,
-        `PUBLIC_VIEW_RATE_LIMIT`, 120 per 3600 s; a separate budget, so a link keeps working for an owner who used up the
+        `PUBLIC_VIEW_RATE_LIMIT`, 120 per `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 s; a separate budget, so a link keeps working for an owner who used up the
         check budget). Changes nothing.
       security: []
       requestBody:
@@ -2761,7 +2779,7 @@ paths:
       summary: Confirm the owner's address
       description: |
         Public (REV-255). The single-use confirmation token from the emailed link is the credential; it goes in the body.
-        Uses the view limiter (`public-view-ip`, `PUBLIC_VIEW_RATE_LIMIT`, 120 per 3600 s). The request moves to
+        Uses the view limiter (`public-view-ip`, `PUBLIC_VIEW_RATE_LIMIT`, 120 per `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 s). The request moves to
         `CONFIRMED` and the owner's prototype is queued; a queue failure never fails the confirmation (the owner can
         retry the prototype with `POST /public/checks/{viewToken}/preview/retry`).
       security: []
@@ -3670,7 +3688,7 @@ components:
             expiresAt: { type: string, format: date-time }
             confirmedAt: { type: string, format: date-time }
         preview:
-          description: The prototype (REV-256); only from `CONFIRMED` on
+          description: The prototype (REV-256); present while the request is `CONFIRMED` or `CONSENTED`, not after a withdrawal
           allOf:
             - $ref: '#/components/schemas/OwnerPreviewView'
         consentOffer:
