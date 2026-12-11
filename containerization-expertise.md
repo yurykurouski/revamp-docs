@@ -61,8 +61,8 @@
 | Автоперезапуск | Есть: `restart: always` / `unless-stopped` |
 | JSON-логи | Есть (REV-220): `configureLogging` (`packages/db/src/observability`) превращает каждый `console.*` в одну JSON-строку (`time`, `level`, `service`, `component`, `msg`) в production или при `LOG_FORMAT=json`; API пишет по строке на запрос с `requestId` (заголовок `X-Request-Id` принимается и возвращается), `route`, `status`, `durationMs`, без query-строки; stdout/stderr, ротация `json-file` |
 | Alpine/distroless | Частично: api и dashboard на Alpine, workers нужен glibc и Chromium |
-| Кастомный базовый образ, условное кэширование, очистка старых образов | Частично (REV-220): BuildKit cache mount для `npm ci` во всех Dockerfile (изменённый lockfile перекачивает только изменённые пакеты), порядок `COPY` описан в README, `npm run docker:prune`, `deploy.sh` чистит образы старше суток. Общего кастомного базового образа нет: у приложений разные базы |
-| Compose для dev/test/prod, override | Есть, кроме test (REV-220): `docker-compose.yml` (инфраструктура для `npm run dev`), `docker-compose.full.yml` (вся система), `docker-compose.debug.yml` (override), `docker-compose.prod.yml`. Отдельного test-файла нет: автотесты не требуют контейнеров |
+| Кастомный базовый образ, условное кэширование, очистка старых образов | Есть (REV-266): общий базовый образ `revamp-node-base` (`docker/base/Dockerfile`: весь workspace после `npm ci` и собранные `shared-types`, `validation`, `db`) в двух вариантах по libc (`alpine` для API и сборщика dashboard, `bookworm` для workers: `sharp` и `msgpackr-extract` ставят нативные сборки под libc). Тег `<вариант>-<хеш>`: sha256 lockfile, манифестов, пакетов, Dockerfile и дайджестов образов Node; `npm run docker:base` и CI пересобирают базу только при новом хеше, CI берёт готовую из GHCR. Продакшен-зависимости отсекаются в стадии `prod-deps`, не читающей исходники приложения: правка кода не трогает ни один слой зависимостей. Очистка: `npm run docker:prune` (оставляет два новейших образа на репозиторий и вариант и всё, что использует контейнер), `deploy.sh` на сервере, джоба `Image retention` в GHCR |
+| Compose для dev/test/prod, override | Есть (REV-220, REV-268): `docker-compose.yml` (инфраструктура для `npm run dev`), `docker-compose.full.yml` (вся система), `docker-compose.test.yml` (override тестовой среды: без `.env` и ключей LLM, секреты во временном каталоге, тома в tmpfs, smoke-контейнер; `npm run stack:test` поднимает стек, проверяет восемь шагов и удаляет его, джоба CI `Stack test` на каждом PR), `docker-compose.debug.yml` (override), `docker-compose.prod.yml`. Общие части MongoDB, Redis и MinIO — в `docker/compose/data-services.yml` (`extends`); отрендеренный `docker compose config` всех сред до и после выноса совпал |
 | Secrets (Docker secrets / vault) | Есть (REV-220): переменные `NAME_FILE` читают секрет из файла (`loadFileSecrets`); полный стек монтирует `jwt_secret`, `mongodb_uri`, `s3_secret_key` из `.stack-secrets/`, пароли сервисов данных в контейнерах приложений обнулены; production — пять секретов через `deploy/prepare-secrets.sh` и env-файл без них. Проверено: `docker inspect` api и workers не содержит ни JWT-секрета, ни пароля MongoDB, ни S3-секрета. Не проверено на реальном сервере (REV-211) |
 | Network policies | Частично: prod-сеть изолирована, `expose` вместо `ports` для api и dashboard |
 | Prometheus, debug-режим | Есть (REV-220): `GET /metrics` у API и workers (HTTP, очереди BullMQ, задачи, процесс, event loop), опциональный профиль `monitoring` с Prometheus (обе цели `up`); `docker-compose.debug.yml` и `npm run stack:up -- --debug` открывают инспектор Node на 127.0.0.1:9229/9230 (проверено). **Нет:** Grafana и централизованного хранилища логов |
@@ -73,7 +73,7 @@
 * В полном стеке ссылки предпросмотра MVP используют адрес MinIO внутри сети (`http://minio:9000`) и недоступны из браузера без публичного `S3_ENDPOINT`.
 * В prod-файле нет Mongo/Redis/MinIO: управляемые сервисы (Atlas, Upstash, R2) — осознанный выбор, но на защите нужно показать и полный локальный стек.
 * `OPERATOR_NOTIFY_EMAIL` и `TRACKING_BASE_URL` есть в шаблонах окружения, но код их не читает (отмечено в таблице README).
-* Не сделано из максимального уровня: Grafana, централизованное хранилище логов, общий кастомный базовый образ, отдельный test-compose. Ошибка авторизации до сопоставления маршрута попадает в метрики с `route="unmatched"` (метка ограничена по построению).
+* Не сделано из максимального уровня: Grafana и централизованное хранилище логов (REV-269). Ошибка авторизации до сопоставления маршрута попадает в метрики с `route="unmatched"` (метка ограничена по построению).
 * Продакшен-сервер работает с 02.12.2026 (https://2-29-178-216.sslip.io, REV-211): один сервер с 4 ГБ памяти держит и приложения, и MongoDB, Redis, MinIO; образы собирает CI и хранит GHCR. В простое занято около 1 ГБ; под аудитом память не измерена. Резервные копии лежат на том же сервере.
 
 ## 6. План закрытия
@@ -84,11 +84,15 @@
 | REV-218 (сделано, PR #139) | один `npm run stack:up`, сети, секреты из `.env`, лимиты | убирает нарушение минимума |
 | REV-219 (сделано, PR #140) | README: образы, ENV, диаграмма, ресурсы, метрики | закрывает пункт документации минимума |
 | REV-220 (сделано, PR #141) | JSON-логи, `/metrics`, override-файлы, Docker secrets, debug | путь к 8–10 |
+| REV-266 (сделано, PR #184, #186) | общий базовый образ, пересборка по хешу, очистка образов локально и в GHCR | пункты «Advanced Optimization» максимума |
+| REV-268 (сделано, PR #185) | test-compose со smoke-прогоном, общий файл сервисов данных, джоба `Stack test` | пункт «Extended Configuration» максимума |
 
 ## 7. Метрики для защиты
 
 Наблюдаемость (REV-220, измерено 23.11.2026): стек с профилем `monitoring` — API и workers отдают метрики, Prometheus видит обе цели `up`; запрос с `X-Request-Id: trace-abc-1` возвращает тот же заголовок и пишет JSON-строку `request`; инспектор отвечает на 9229 и 9230.
 
 Полный стек (`npm run stack:up`, измерено 22.11.2026): первый запуск с тремя сборками образов при тёплом кэше слоёв — 123 с; запуск с пустых томов при готовых образах — 31 с; в простое все контейнеры вместе около 390 MB (workers 125, mongo 125, minio 73, api 41, dashboard 12, redis 10 MB); остановка workers и api по SIGTERM — код выхода 0 за 0.3 с.
+
+Сборка трёх образов (REV-266, измерено 10.12.2026, Docker Desktop, отдельный buildx-builder, `docker compose build api workers dashboard`): холодная — 190.7 с до и 186.6 с после (вместе с обоими вариантами базы); тёплая после правки одной строки в `apps/api/src/index.ts` — 60.5 с до и 19.5 с после (`npm ci`, сборка пакетов, `prod-deps` и слой Playwright — `CACHED`). Размеры не выросли: api 216 MB, workers 979 MB, dashboard 59.8 MB до и после. Тестовая среда (REV-268): `npm run stack:test` — 241 с при холодных слоях и высокой загрузке машины, сам smoke-контейнер — 2.6 с; в CI джоба `Stack test` — около 3 мин.
 
 Размеры и время сборки до — в разделе 2. После тикетов добавить: размеры после, холодный старт всего стека, `docker stats` под аудитом (RAM/CPU), повторную сборку без изменений кода (кэш слоёв).
