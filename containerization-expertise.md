@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Dockerfile API | `apps/api/Dockerfile` | Multi-stage, `node:22-alpine`, `npm prune --production`, `USER node`, `HEALTHCHECK` |
 | Dockerfile workers | `apps/workers/Dockerfile` | Multi-stage, финальный слой `mcr.microsoft.com/playwright:v1.49.0-noble` (Chromium для аудита) |
-| Dockerfile dashboard | `apps/dashboard/Dockerfile` | Сборка Vite, раздача `nginx:1.27-alpine`, `HEALTHCHECK` |
+| Dockerfile dashboard | `apps/dashboard/Dockerfile` | Сборка Vite, раздача `nginxinc/nginx-unprivileged:1.27.5-alpine` (non-root, порт 8080), `HEALTHCHECK` |
 | Compose для разработки | `docker-compose.yml` | MongoDB 7.0 (replica set, ключ в томе), Redis 7.0, MinIO + `minio-init`; тома, healthcheck, `restart` |
 | Compose для продакшена | `docker-compose.prod.yml` | api, workers, dashboard, nginx (TLS), certbot; сеть `revamp-prod-net`; БД, очередь и хранилище — управляемые облачные сервисы |
 | Скрипт развёртывания | `deploy/deploy.sh` | Проверки, сборка, запуск, проба `/api/v1/health` |
@@ -41,8 +41,8 @@
 | Очистка кэша, без лишних инструментов | Есть (REV-217) | `curl` убран из API (healthcheck на Node), Chromium ставится один раз, apt-списки удаляются в том же слое |
 | Multi-stage | Есть | во всех трёх |
 | Нет секретов в образах | Есть | секреты — только через `env_file` / `.env` (не в git) |
-| Non-root | Есть (REV-217) | api и workers — `node`, dashboard — `nginx` (unprivileged, порт 8080) |
-| Версии образов, не `latest` | Есть (REV-217) | MinIO и mc закреплены по digest, certbot `v5.10.0`, свои образы `revamp-<app>:<коммит>` через `IMAGE_TAG` в `deploy.sh`; тест запрещает `latest` |
+| Non-root | Есть (REV-217, REV-270) | api и workers — `node`, dashboard — `nginx` (unprivileged, порт 8080). Под root с обоснованием в README (столбец «Runs as / why»): одноразовые `minio-volume` и `mongo-init`, стартовая фаза `mongo` и `redis` (передают права своему пользователю), мастер prod-`nginx` (порты 80/443, сертификаты), `certbot` (владеет томом сертификатов). Все контейнеры — `no-new-privileges` и `cap_drop: ALL`; возвращены только доказанно нужные capabilities, у каждой в комментарии — сбой без неё |
+| Версии образов, не `latest` | Есть (REV-217, REV-270) | все сторонние образы закреплены до патч-версии с тем же digest, что у прежнего плавающего тега: `mongo:7.0.50`, `redis:7.0.15-alpine`, `nginx:1.27.5-alpine`, `nginx-unprivileged:1.27.5-alpine`, `node:22.24.0-alpine` / `-bookworm-slim`; MinIO по digest, certbot `v5.10.0`, prometheus `v3.16.0`; свои образы `revamp-<app>:<коммит>`. Таблица digest и порядок обновления — README «Image versions and bumping»; тест отклоняет плавающий тег |
 | `docker-compose.yml`, всё поднимается одной командой | Есть (REV-218) | `docker-compose.full.yml` (проект `revamp-stack`): mongo, mongo-init, redis, minio, minio-init, api, workers, dashboard; `npm run stack:up` |
 | `depends_on` | Есть | `workers` ждёт здоровый `api`, `minio-init` ждёт `minio` |
 | Изолированные сети | Есть (REV-218) | `frontend` (dashboard, api) и `backend` (api, workers, mongo, redis, minio); БД без портов на хосте, api и dashboard — только на 127.0.0.1; dev-файл с открытыми портами остаётся для `npm run dev` |
@@ -55,9 +55,9 @@
 
 | Пункт | Статус |
 | --- | --- |
-| Healthcheck у каждого контейнера | Почти: mongo, redis, minio, api, dashboard, workers (REV-217) есть; nginx, certbot — нет |
+| Healthcheck у каждого контейнера | Есть (REV-217, REV-270): mongo, redis, minio, api, dashboard, workers; prometheus (`/-/healthy`), prod-`nginx` (`nginx -t` и запрос к серверу здоровья на `127.0.0.1:8081` внутри контейнера, снаружи недоступен), `certbot` (файл-пульс после каждой попытки продления, моложе 13 ч); тест падает на долгоживущем сервисе без healthcheck |
 | Лимиты ресурсов | Есть в `docker-compose.full.yml` (REV-218): api 512 MB/1 CPU, workers 2 GB/2, dashboard 128 MB/0.5, mongo 1 GB/1, minio 512 MB/0.5, redis 256 MB/0.5; в prod-файле — только workers |
-| Graceful shutdown | **Есть:** API (`apps/api/src/shutdown.ts`, лимит 8 с под 10 с Docker, закрывает сервер, очереди, Redis, MongoDB, тесты) и workers (`SIGINT`/`SIGTERM`) |
+| Graceful shutdown | **Есть:** API (`apps/api/src/shutdown.ts`, лимит 8 с, `stop_grace_period: 15s`, закрывает сервер, очереди, Redis, MongoDB, тесты) и workers (REV-270: `apps/workers/src/shutdown.ts` даёт активным задачам доработать до `WORKERS_SHUTDOWN_TIMEOUT_MS`, по умолчанию 50 с, при `stop_grace_period: 60s`; оставшиеся закрываются принудительно, и BullMQ возвращает их задачи в очередь; Chromium не гасится по SIGTERM). Проверено 11.12.2026 на отдельном проекте: остановка во время аудита — 22.4 с, код 0, задача завершилась своим путём; принудительно (5 с) — 5.2 с, код 0, задача после рестарта выполнена заново. mongo 30 с, redis, minio, nginx 15 с |
 | Автоперезапуск | Есть: `restart: always` / `unless-stopped` |
 | JSON-логи | Есть (REV-220): `configureLogging` (`packages/db/src/observability`) превращает каждый `console.*` в одну JSON-строку (`time`, `level`, `service`, `component`, `msg`) в production или при `LOG_FORMAT=json`; API пишет по строке на запрос с `requestId` (заголовок `X-Request-Id` принимается и возвращается), `route`, `status`, `durationMs`, без query-строки; stdout/stderr, ротация `json-file` |
 | Alpine/distroless | Частично: api и dashboard на Alpine, workers нужен glibc и Chromium |
@@ -85,6 +85,7 @@
 | REV-219 (сделано, PR #140) | README: образы, ENV, диаграмма, ресурсы, метрики | закрывает пункт документации минимума |
 | REV-220 (сделано, PR #141) | JSON-логи, `/metrics`, override-файлы, Docker secrets, debug | путь к 8–10 |
 | REV-266 (сделано, PR #184, #186) | общий базовый образ, пересборка по хешу, очистка образов локально и в GHCR | пункты «Advanced Optimization» максимума |
+| REV-270 (сделано, PR #187) | `stop_grace_period`, дренаж задач workers, `no-new-privileges`, `cap_drop: ALL`, read-only ФС, патч-пины, healthcheck nginx/certbot/prometheus | «Production-ready Features» и ограничения по безопасности |
 | REV-268 (сделано, PR #185) | test-compose со smoke-прогоном, общий файл сервисов данных, джоба `Stack test` | пункт «Extended Configuration» максимума |
 
 ## 7. Метрики для защиты
