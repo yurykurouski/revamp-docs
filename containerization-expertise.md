@@ -65,15 +65,16 @@
 | Compose для dev/test/prod, override | Есть (REV-220, REV-268): `docker-compose.yml` (инфраструктура для `npm run dev`), `docker-compose.full.yml` (вся система), `docker-compose.test.yml` (override тестовой среды: без `.env` и ключей LLM, секреты во временном каталоге, тома в tmpfs, smoke-контейнер; `npm run stack:test` поднимает стек, проверяет восемь шагов и удаляет его, джоба CI `Stack test` на каждом PR), `docker-compose.debug.yml` (override), `docker-compose.prod.yml`. Общие части MongoDB, Redis и MinIO — в `docker/compose/data-services.yml` (`extends`); отрендеренный `docker compose config` всех сред до и после выноса совпал |
 | Secrets (Docker secrets / vault) | Есть (REV-220): переменные `NAME_FILE` читают секрет из файла (`loadFileSecrets`); полный стек монтирует `jwt_secret`, `mongodb_uri`, `s3_secret_key` из `.stack-secrets/`, пароли сервисов данных в контейнерах приложений обнулены; production — пять секретов через `deploy/prepare-secrets.sh` и env-файл без них. Проверено: `docker inspect` api и workers не содержит ни JWT-секрета, ни пароля MongoDB, ни S3-секрета. Не проверено на реальном сервере (REV-211) |
 | Network policies | Частично: prod-сеть изолирована, `expose` вместо `ports` для api и dashboard |
-| Prometheus, debug-режим | Есть (REV-220): `GET /metrics` у API и workers (HTTP, очереди BullMQ, задачи, процесс, event loop), опциональный профиль `monitoring` с Prometheus (обе цели `up`); `docker-compose.debug.yml` и `npm run stack:up -- --debug` открывают инспектор Node на 127.0.0.1:9229/9230 (проверено). **Нет:** Grafana и централизованного хранилища логов |
+| Prometheus, debug-режим | Есть (REV-220): `GET /metrics` у API и workers (HTTP, очереди BullMQ, задачи, процесс, event loop), опциональный профиль `monitoring` с Prometheus (обе цели `up`); `docker-compose.debug.yml` и `npm run stack:up -- --debug` открывают инспектор Node на 127.0.0.1:9229/9230 (проверено). Централизованные логи и метрики контейнеров (REV-269), в том же профиле: Loki (хранение 72 ч), Grafana Alloy (собирает JSON-логи только контейнеров этого compose-проекта, метки `service`, `level`, `component`), cAdvisor (CPU, память против лимита, сеть, перезапуски; Prometheus оставляет только серии проекта), Grafana (вход обязателен, пароль администратора — Docker secret, два дашборда: Containers и Logs). Docker API — только через `docker-socket-proxy` (чтение, `POST: "0"`, внутренняя сеть `monitoring-docker`); `docker.sock` больше никто не монтирует, `privileged` нет. В продакшене профиль не запускается: на сервере 4 ГБ нет места (README) |
+
 
 ## 5. Известные риски
 
 * Dev-файл `docker-compose.yml` без обёртки `npm run docker:up` оставляет MongoDB без пользователей и replica set (README, AGENTS.md); полный стек `docker-compose.full.yml` делает это init-сервисом `mongo-init`.
 * В полном стеке ссылки предпросмотра MVP используют адрес MinIO внутри сети (`http://minio:9000`) и недоступны из браузера без публичного `S3_ENDPOINT`.
-* В prod-файле нет Mongo/Redis/MinIO: управляемые сервисы (Atlas, Upstash, R2) — осознанный выбор, но на защите нужно показать и полный локальный стек.
+* Prod-файл держит свои MongoDB, Redis и MinIO на внутренней сети `data` (REV-211); управляемые облачные сервисы не используются.
 * `OPERATOR_NOTIFY_EMAIL` и `TRACKING_BASE_URL` есть в шаблонах окружения, но код их не читает (отмечено в таблице README).
-* Не сделано из максимального уровня: Grafana и централизованное хранилище логов (REV-269). Ошибка авторизации до сопоставления маршрута попадает в метрики с `route="unmatched"` (метка ограничена по построению).
+* Профиль `monitoring` (Loki, Grafana, cAdvisor) работает только в локальном полном стеке; в продакшене его нет из-за памяти сервера. Ошибка авторизации до сопоставления маршрута попадает в метрики с `route="unmatched"` (метка ограничена по построению).
 * Продакшен-сервер работает с 02.12.2026 (https://2-29-178-216.sslip.io, REV-211): один сервер с 4 ГБ памяти держит и приложения, и MongoDB, Redis, MinIO; образы собирает CI и хранит GHCR. В простое занято около 1 ГБ; под аудитом память не измерена. Резервные копии лежат на том же сервере.
 
 ## 6. План закрытия
@@ -85,6 +86,7 @@
 | REV-219 (сделано, PR #140) | README: образы, ENV, диаграмма, ресурсы, метрики | закрывает пункт документации минимума |
 | REV-220 (сделано, PR #141) | JSON-логи, `/metrics`, override-файлы, Docker secrets, debug | путь к 8–10 |
 | REV-266 (сделано, PR #184, #186) | общий базовый образ, пересборка по хешу, очистка образов локально и в GHCR | пункты «Advanced Optimization» максимума |
+| REV-269 (сделано, PR #189) | Loki, Alloy, cAdvisor, Grafana в профиле `monitoring` за прокси Docker API только для чтения | «Monitoring and Debugging» максимума: централизованные логи, метрики контейнеров |
 | REV-270 (сделано, PR #187) | `stop_grace_period`, дренаж задач workers, `no-new-privileges`, `cap_drop: ALL`, read-only ФС, патч-пины, healthcheck nginx/certbot/prometheus | «Production-ready Features» и ограничения по безопасности |
 | REV-268 (сделано, PR #185) | test-compose со smoke-прогоном, общий файл сервисов данных, джоба `Stack test` | пункт «Extended Configuration» максимума |
 
