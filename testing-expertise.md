@@ -90,12 +90,16 @@ npx vitest run -t "tenant"         # по имени теста
 Workflow `.github/workflows/ci.yml`, job **Gates**, запускается на каждый PR, push в `main` и вручную; это обязательная проверка защиты ветки `main` (без неё не смержить):
 
 1. `npm ci` (с кэшем бинарника MongoDB 7.0.14 для тестов)
-2. `npx playwright install --with-deps chromium` — для браузерных тестов
-3. `npm run build:packages`
-4. `npm run typecheck` — TypeScript во всех workspace
-5. `npm run lint` — ESLint, 0 ошибок
-6. `npm test` — весь набор на чистом ubuntu-latest
-7. `npm run build`
+2. `npm audit --audit-level=high` — 0 уязвимостей уровня high и critical (REV-262)
+3. `npm run format:check` — Prettier (REV-272)
+4. `npx playwright install --with-deps chromium` — для браузерных тестов
+5. `npm run build:packages`
+6. `npm run typecheck` — TypeScript во всех workspace
+7. `npm run lint:ci` — ESLint, 0 ошибок; отчёт `reports/eslint.json` (REV-273)
+8. `npm run test:coverage` — весь набор на чистом ubuntu-latest с порогом покрытия 70 % (REV-179); отчёт `reports/vitest.json` (REV-273)
+9. `npm run build`
+
+**Сводка запуска (REV-273).** Страница запуска показывает без открытия логов: раздел **Tests** — «**N tests passed**, failed, skipped, todo, число файлов и время», имена упавших тестов с первой строкой ошибки (и файлы, упавшие в хуке), пять самых медленных файлов; раздел **Lint** — «**0 errors, M warnings**», топ правил и список замечаний; таблицу покрытия по пакетам. Отчёты загружаются как артефакты `test-report`, `lint-report` и `coverage-report` — в том числе когда job упал. Проверено в CI: зелёный запуск [49036908807](https://github.com/yurykurouski/revamp-dev/actions/runs/49036908807) и запуск с намеренно падающим тестом [49037814477](https://github.com/yurykurouski/revamp-dev/actions/runs/49037814477) (тест назван в сводке, `test-report` загружен).
 
 Последние 18 запусков на `main` — все успешны. Тот же набор гейтов обязателен локально перед каждым PR (`AGENTS.md` §4), политика тестов — `AGENTS.md` §3.2.5: каждая новая или изменённая функциональность покрывается тестами в том же PR.
 
@@ -164,7 +168,7 @@ Workflow `.github/workflows/ci.yml`, job **Gates**, запускается на 
 | 3 | Unit-тесты (FIRST), обычные и крайние случаи | Есть | Раздел 3; тесты быстрые, независимые (без общей базы и сети), детерминированные (фейковые таймеры, фикстуры) |
 | 4 | Интеграционные тесты: API, in-memory БД, auth, конфигурация | Есть | supertest, `mongodb-memory-server`, `route-auth`, `requireAuth`, `cors.spec`, `env.spec` |
 | 5 | Тесты UI: компонентные и/или e2e | Частично | Компонентные тесты дашборда есть; браузерного e2e нет — REV-213 |
-| 6 | Все тесты в CI, результат в логах | Есть | Job **Gates**, обязательная проверка `main` |
+| 6 | Все тесты в CI, результат в логах | Есть | Job **Gates**, обязательная проверка `main`; число тестов, упавшие тесты и результат линтера — в сводке запуска (REV-273) |
 | 7 | Стратегия тестирования в отчёте | Есть | Этот документ |
 | 8 | Соглашения об именовании и структуре | Есть | Раздел 4 |
 
