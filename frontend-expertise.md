@@ -221,7 +221,7 @@ flowchart LR
 ## 11. Качество кода
 
 * TypeScript `strict` с `noUncheckedIndexedAccess` и `noImplicitReturns` (`tsconfig.base.json`); в исходниках дашборда нет ни одного `any`.
-* ESLint 9 (`eslint.config.js`, `@typescript-eslint`, `no-explicit-any: warn`) и Prettier 3 (`.prettierrc`) на весь монорепозиторий; `npm run lint`, `npm run typecheck`, `npm test` и `npm run build` — обязательные проверки CI.
+* ESLint 9 (`eslint.config.js`, `@typescript-eslint`, `no-explicit-any: warn`) и Prettier 3 (`.prettierrc`, `.prettierignore`) на весь монорепозиторий; `npm run format:check` (REV-272), `npm run lint`, `npm run typecheck`, `npm test` и `npm run build` — обязательные проверки CI.
 * Секретов в коде нет: токен сессии приходит от API и лежит только в `localStorage` браузера; адрес API задаётся окружением.
 
 ### Производительность загрузки (REV-248)
@@ -302,7 +302,7 @@ flowchart LR
 | 12 | Переиспользуемые и layout-компоненты, UI-библиотека | Есть | `Layout`, `TopBar`, `IconRail`, MUI v9 |
 | 13 | Формы, валидация, таблицы, фильтр/поиск/сортировка | Есть | Раздел 7 |
 | 14 | Адаптивная вёрстка (десктоп + мобильный) | Частично | Брейкпоинты есть (раздел 9), но мобильный вид целиком не проверялся: **до сдачи пройти все страницы на 375 px** и сделать скриншоты. Задача — [REV-214](https://linear.app/revamp-proect/issue/REV-214/dashboard-check-and-fix-the-mobile-layout-at-375-px-on-every-page) |
-| 15 | ESLint + Prettier | Есть | `eslint.config.js`, `.prettierrc`; скрипта `format` нет — стоит добавить `prettier --check` в CI |
+| 15 | ESLint + Prettier | Есть | `eslint.config.js`, `.prettierrc`, `.prettierignore`; `npm run format` / `npm run format:check`, шаг `Format check` в CI (REV-272) |
 | 16 | Базовое логирование ошибок | Есть | `utils/logger.ts` (единственный вызов `console.error`, ESLint `no-console`), `loggedFetch` (5xx и сетевые ошибки), `ErrorBoundary`, `utils/globalErrorLogging.ts` (REV-212) |
 | 17 | Глобальный обработчик ошибок (interceptor / error boundary) | Есть | Interceptor `authFetch` (401/403) поверх `loggedFetch`; `ErrorBoundary` уровня `page` вокруг маршрутов и `section` внутри `Layout` (REV-212) |
 | 18 | Понятные сообщения (toast/snackbar/dialog) | Есть | `Alert`, `Snackbar` у действий |
