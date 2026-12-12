@@ -52,7 +52,7 @@
 │   └── validation/      # Общие схемы Zod для фронтенда и бэкенда
 ├── deploy/              # Продакшен-деплой (Docker, Nginx, скрипты)
 ├── scripts/             # Сервисные скрипты (напр. e2e_live_scenarios.ts)
-├── docker-compose.yml   # MongoDB 7.0, Redis 7.0, MinIO + minio-init
+├── docker-compose.yml   # MongoDB 7.0, Redis 7.2, MinIO + minio-init
 ├── .env.example
 └── AGENTS.md            # Правила для ИИ-разработчика в кодовом репозитории
 ```

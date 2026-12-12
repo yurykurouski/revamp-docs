@@ -9,10 +9,10 @@
 | Артефакт | Файл | Назначение |
 | --- | --- | --- |
 | Dockerfile API | `apps/api/Dockerfile` | Multi-stage, `node:22-alpine`, `npm prune --production`, `USER node`, `HEALTHCHECK` |
-| Dockerfile workers | `apps/workers/Dockerfile` | Multi-stage, финальный слой `mcr.microsoft.com/playwright:v1.49.0-noble` (Chromium для аудита) |
-| Dockerfile dashboard | `apps/dashboard/Dockerfile` | Сборка Vite, раздача `nginxinc/nginx-unprivileged:1.27.5-alpine` (non-root, порт 8080), `HEALTHCHECK` |
-| Compose для разработки | `docker-compose.yml` | MongoDB 7.0 (replica set, ключ в томе), Redis 7.0, MinIO + `minio-init`; тома, healthcheck, `restart` |
-| Compose для продакшена | `docker-compose.prod.yml` | api, workers, dashboard, nginx (TLS), certbot; сеть `revamp-prod-net`; БД, очередь и хранилище — управляемые облачные сервисы |
+| Dockerfile workers | `apps/workers/Dockerfile` | Multi-stage, финальный слой `node:22.24.0-bookworm-slim` + headless-shell Chromium установленного Playwright, без npm, `apt-get upgrade` при сборке (REV-267) |
+| Dockerfile dashboard | `apps/dashboard/Dockerfile` | Сборка Vite, раздача `nginxinc/nginx-unprivileged:1.30.6-alpine` с `apk upgrade` при сборке (REV-267; non-root, порт 8080), `HEALTHCHECK` |
+| Compose для разработки | `docker-compose.yml` | MongoDB 7.0 (replica set, ключ в томе), Redis 7.2, MinIO + `minio-init`; тома, healthcheck, `restart` |
+| Compose для продакшена | `docker-compose.prod.yml` | api, workers, dashboard, nginx (TLS), certbot, свои MongoDB, Redis и MinIO на внутренней сети `data` (REV-211); сеть `revamp-prod-net` |
 | Скрипт развёртывания | `deploy/deploy.sh` | Проверки, сборка, запуск, проба `/api/v1/health` |
 | CI | `.github/workflows/ci.yml` | Сборка образов и деплой после зелёных проверок (REV-177) |
 | Переменные | `.env.example`, `.env.production.example` | Образцы значений без секретов |
@@ -42,7 +42,7 @@
 | Multi-stage | Есть | во всех трёх |
 | Нет секретов в образах | Есть | секреты — только через `env_file` / `.env` (не в git) |
 | Non-root | Есть (REV-217, REV-270) | api и workers — `node`, dashboard — `nginx` (unprivileged, порт 8080). Под root с обоснованием в README (столбец «Runs as / why»): одноразовые `minio-volume` и `mongo-init`, стартовая фаза `mongo` и `redis` (передают права своему пользователю), мастер prod-`nginx` (порты 80/443, сертификаты), `certbot` (владеет томом сертификатов). Все контейнеры — `no-new-privileges` и `cap_drop: ALL`; возвращены только доказанно нужные capabilities, у каждой в комментарии — сбой без неё |
-| Версии образов, не `latest` | Есть (REV-217, REV-270) | все сторонние образы закреплены до патч-версии с тем же digest, что у прежнего плавающего тега: `mongo:7.0.50`, `redis:7.0.15-alpine`, `nginx:1.27.5-alpine`, `nginx-unprivileged:1.27.5-alpine`, `node:22.24.0-alpine` / `-bookworm-slim`; MinIO по digest, certbot `v5.10.0`, prometheus `v3.16.0`; свои образы `revamp-<app>:<коммит>`. Таблица digest и порядок обновления — README «Image versions and bumping»; тест отклоняет плавающий тег |
+| Версии образов, не `latest` | Есть (REV-217, REV-270) | все сторонние образы закреплены до патч-версии с тем же digest, что у прежнего плавающего тега: `mongo:7.0.50`, `redis:7.2.17-alpine`, `nginx:1.30.9-alpine`, `nginx-unprivileged:1.30.6-alpine`, `node:22.24.0-alpine` / `-bookworm-slim`; MinIO по digest, certbot `v5.11.0`, prometheus `v3.17.0` (обновлены в REV-267 по результатам сканирования); свои образы `revamp-<app>:<коммит>`. Таблица digest и порядок обновления — README «Image versions and bumping»; тест отклоняет плавающий тег |
 | `docker-compose.yml`, всё поднимается одной командой | Есть (REV-218) | `docker-compose.full.yml` (проект `revamp-stack`): mongo, mongo-init, redis, minio, minio-init, api, workers, dashboard; `npm run stack:up` |
 | `depends_on` | Есть | `workers` ждёт здоровый `api`, `minio-init` ждёт `minio` |
 | Изолированные сети | Есть (REV-218) | `frontend` (dashboard, api) и `backend` (api, workers, mongo, redis, minio); БД без портов на хосте, api и dashboard — только на 127.0.0.1; dev-файл с открытыми портами остаётся для `npm run dev` |
@@ -67,6 +67,7 @@
 | Network policies | Частично: prod-сеть изолирована, `expose` вместо `ports` для api и dashboard |
 | Prometheus, debug-режим | Есть (REV-220): `GET /metrics` у API и workers (HTTP, очереди BullMQ, задачи, процесс, event loop), опциональный профиль `monitoring` с Prometheus (обе цели `up`); `docker-compose.debug.yml` и `npm run stack:up -- --debug` открывают инспектор Node на 127.0.0.1:9229/9230 (проверено). Централизованные логи и метрики контейнеров (REV-269), в том же профиле: Loki (хранение 72 ч), Grafana Alloy (собирает JSON-логи только контейнеров этого compose-проекта, метки `service`, `level`, `component`), cAdvisor (CPU, память против лимита, сеть, перезапуски; Prometheus оставляет только серии проекта), Grafana (вход обязателен, пароль администратора — Docker secret, два дашборда: Containers и Logs). Docker API — только через `docker-socket-proxy` (чтение, `POST: "0"`, внутренняя сеть `monitoring-docker`); `docker.sock` больше никто не монтирует, `privileged` нет. В продакшене профиль не запускается: на сервере 4 ГБ нет места (README) |
 
+| Образы без известных CVE | Есть (REV-267): `npm run docker:scan` — Trivy `0.77.0` (закреплён по digest) по трём образам приложения (через `docker save`, без сокета Docker) и всем сторонним образам compose-файлов и `docker/loki/Dockerfile`, 15 образов. Падает на HIGH/CRITICAL с исправленной версией без действующего исключения; ошибка Trivy (сеть, диск) — провал, не «0 находок». Исключения — `security/image-scan-ignore.yml`: один точный CVE/GHSA, причина, срок не более 180 дней, тест отклоняет нарушение. В CI — последний шаг обязательной джобы `Stack test` (сканирует уже собранные образы `:test`, около 70 с) и еженедельный запуск по понедельникам. Первое сканирование 11.12.2026: 430 исправимых находок; закрыты обновлением Redis 7.0.15 → 7.2.17 (7.0 снят с поддержки), nginx 1.27.5 → 1.30.9, nginx-unprivileged → 1.30.6, certbot v5.11.0, Prometheus v3.17.0, новый digest MinIO, удалением npm/npx/corepack из образов API и workers, обновлением пакетов ОС при сборке workers и dashboard; 73 исключения с причинами (срок 90 дней). Остаются 120 неисправленных находок в workers (только отчёт). Обновления проверены `stack:test` и prod-файлом на отдельном проекте |
 
 ## 5. Известные риски
 
@@ -75,6 +76,8 @@
 * Prod-файл держит свои MongoDB, Redis и MinIO на внутренней сети `data` (REV-211); управляемые облачные сервисы не используются.
 * `OPERATOR_NOTIFY_EMAIL` и `TRACKING_BASE_URL` есть в шаблонах окружения, но код их не читает (отмечено в таблице README).
 * Профиль `monitoring` (Loki, Grafana, cAdvisor) работает только в локальном полном стеке; в продакшене его нет из-за памяти сервера. Ошибка авторизации до сопоставления маршрута попадает в метрики с `route="unmatched"` (метка ограничена по построению).
+* Redis 7.2 пишет RDB формата 11, который 7.0 не читает: откат на 7.0 возможен только с пустым томом `redis_data` (очереди и токены теряются); откат `deploy.sh` меняет только образы приложений и этого не делает (REV-267).
+* Образы workers и dashboard ставят обновления ОС при сборке (REV-267): повторная сборка с теми же тегами может дать другие пакеты.
 * Продакшен-сервер работает с 02.12.2026 (https://2-29-178-216.sslip.io, REV-211): один сервер с 4 ГБ памяти держит и приложения, и MongoDB, Redis, MinIO; образы собирает CI и хранит GHCR. В простое занято около 1 ГБ; под аудитом память не измерена. Резервные копии лежат на том же сервере.
 
 ## 6. План закрытия
@@ -88,6 +91,7 @@
 | REV-266 (сделано, PR #184, #186) | общий базовый образ, пересборка по хешу, очистка образов локально и в GHCR | пункты «Advanced Optimization» максимума |
 | REV-269 (сделано, PR #189) | Loki, Alloy, cAdvisor, Grafana в профиле `monitoring` за прокси Docker API только для чтения | «Monitoring and Debugging» максимума: централизованные логи, метрики контейнеров |
 | REV-270 (сделано, PR #187) | `stop_grace_period`, дренаж задач workers, `no-new-privileges`, `cap_drop: ALL`, read-only ФС, патч-пины, healthcheck nginx/certbot/prometheus | «Production-ready Features» и ограничения по безопасности |
+| REV-267 (сделано, PR #190) | сканирование образов Trivy локально и в CI, обновление образов с CVE, файл исключений со сроком | «нет образов с известными CVE» минимума |
 | REV-268 (сделано, PR #185) | test-compose со smoke-прогоном, общий файл сервисов данных, джоба `Stack test` | пункт «Extended Configuration» максимума |
 
 ## 7. Метрики для защиты

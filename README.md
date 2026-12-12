@@ -123,7 +123,7 @@ flowchart LR
 │   └── db/              # Модели Mongoose, общие для API и воркеров (REV-48)
 ├── deploy/              # Продакшен-деплой (Docker, Nginx, скрипты)
 ├── scripts/             # Сервисные скрипты
-├── docker-compose.yml   # MongoDB 7.0, Redis 7.0, MinIO
+├── docker-compose.yml   # MongoDB 7.0, Redis 7.2, MinIO
 ├── docs/agents/        # ticket-pipeline.md: полный конвейер тикетов и DoD (REV-205)
 └── AGENTS.md            # Правила для ИИ-разработчика; правила областей — в apps/*/AGENTS.md и packages/db/AGENTS.md (REV-205)
 ```
@@ -137,7 +137,7 @@ flowchart LR
 | Область | Технологии |
 |---|---|
 | **Ядро & Бэкенд** | Node.js (v20+ LTS), Express.js, TypeScript |
-| **Базы данных & Очереди** | MongoDB 7.0 (Mongoose), Redis 7.0, BullMQ |
+| **Базы данных & Очереди** | MongoDB 7.0 (Mongoose), Redis 7.2, BullMQ |
 | **Краулинг & Метрики** | Playwright Chromium, `@axe-core/playwright`, Core Web Vitals, Sharp, happy-dom |
 | **Поиск бизнесов** | OpenStreetMap Nominatim + Overpass, Google Places API (New) |
 | **AI & LLM** | Anthropic (Claude Opus 5 / Sonnet 5 / Haiku 4.5), OpenAI GPT-4o / GPT-4o-mini, Google Gemini 1.5, локальный Claude Code CLI |
