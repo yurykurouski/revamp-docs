@@ -6,7 +6,7 @@
 
 ## 1. Репозиторий и запуск
 
-* Код и тесты: [yurykurouski/revamp-dev](https://github.com/yurykurouski/revamp-dev) (публичный). CI: вкладка **Actions**, workflow `CI`, job **Gates**.
+* Код и тесты: [yurykurouski/revamp-dev](https://github.com/yurykurouski/revamp-dev) (публичный). CI: вкладка **Actions**, workflow `CI`, задачи **Audit, format, lint, typecheck**, **Test**, **Build** и собирающая их **Gates** (REV-274).
 * Требования: Node 20+, Docker (для `npm run setup`; самим тестам Docker не нужен).
 
 ```bash
@@ -87,17 +87,13 @@ npx vitest run -t "tenant"         # по имени теста
 
 ## 7. CI и quality gates
 
-Workflow `.github/workflows/ci.yml`, job **Gates**, запускается на каждый PR, push в `main` и вручную; это обязательная проверка ruleset ветки `main` (REV-275, `.github/rulesets/main.json`): в `main` попадает только PR с merge-коммитом, после зелёных `Gates` и `Stack test` на ветке, обновлённой от `main`, без обхода — и для владельца; ревью не требуется (один разработчик). Проверено: PR с красным `Gates` не смержить даже с `--admin` ([PR #198](https://github.com/yurykurouski/revamp-dev/pull/198)):
+Workflow `.github/workflows/ci.yml` запускается на каждый PR, push в `main` и вручную. С REV-274 гейты — три параллельные задачи, каждая со своим `npm ci` из кэша npm:
 
-1. `npm ci` (с кэшем бинарника MongoDB 7.0.14 для тестов)
-2. `npm audit --audit-level=high` — 0 уязвимостей уровня high и critical (REV-262)
-3. `npm run format:check` — Prettier (REV-272)
-4. `npx playwright install --with-deps chromium` — для браузерных тестов
-5. `npm run build:packages`
-6. `npm run typecheck` — TypeScript во всех workspace
-7. `npm run lint:ci` — ESLint, 0 ошибок; отчёт `reports/eslint.json` (REV-273)
-8. `npm run test:coverage` — весь набор на чистом ubuntu-latest с порогом покрытия 70 % (REV-179); отчёт `reports/vitest.json` (REV-273)
-9. `npm run build`
+* **Audit, format, lint, typecheck:** `npm audit --audit-level=high` — 0 уязвимостей уровня high и critical (REV-262); `npm run format:check` — Prettier (REV-272); `npm run build:packages`; `npm run typecheck` — TypeScript во всех workspace; `npm run lint:ci` — ESLint, 0 ошибок, отчёт `reports/eslint.json` (REV-273)
+* **Test:** кэш бинарника MongoDB 7.0.14, `npx playwright install --with-deps chromium`, `npm run build:packages`, `npm run test:coverage` — весь набор на чистом ubuntu-latest с порогом покрытия 70 % (REV-179), отчёт `reports/vitest.json` (REV-273)
+* **Build:** `npm run build:packages`, `npm run build`; результат сборки (`dist` API, воркеров и дашборда) загружается артефактом `build-output` на 14 дней
+
+Задача **Gates** ждёт все три (`if: always()`) и проходит, только если каждая завершилась успешно (`scripts/gate-results.mjs`; `failure`, `cancelled` и `skipped` — провал): без `always()` упавшая задача сделала бы `Gates` пропущенной, а пропущенную обязательную проверку GitHub считает пройденной. `Gates` — обязательная проверка ruleset ветки `main` (REV-275, `.github/rulesets/main.json`): в `main` попадает только PR с merge-коммитом, после зелёных `Gates` и `Stack test` на ветке, обновлённой от `main`, без обхода — и для владельца; ревью не требуется (один разработчик). Проверено: PR с красным `Gates` не смержить даже с `--admin` ([PR #198](https://github.com/yurykurouski/revamp-dev/pull/198)); намеренно падающий тест валит `Test`, а за ним `Gates`, и PR блокируется (запуск [49128904507](https://github.com/yurykurouski/revamp-dev/actions/runs/49128904507), PR #200). Время запуска PR — около 5 минут (дольше всех `Test`), раньше одна задача шла 5–8 минут. Первый запуск на `main` с bake ([49130093142](https://github.com/yurykurouski/revamp-dev/actions/runs/49130093142)) сохранил кэш слоёв трёх образов; деплой прошёл, `DEPLOY_USER` — уже переменная.
 
 **Сводка запуска (REV-273).** Страница запуска показывает без открытия логов: раздел **Tests** — «**N tests passed**, failed, skipped, todo, число файлов и время», имена упавших тестов с первой строкой ошибки (и файлы, упавшие в хуке), пять самых медленных файлов; раздел **Lint** — «**0 errors, M warnings**», топ правил и список замечаний; таблицу покрытия по пакетам. Отчёты загружаются как артефакты `test-report`, `lint-report` и `coverage-report` — в том числе когда job упал. Проверено в CI: зелёный запуск [49036908807](https://github.com/yurykurouski/revamp-dev/actions/runs/49036908807) и запуск с намеренно падающим тестом [49037814477](https://github.com/yurykurouski/revamp-dev/actions/runs/49037814477) (тест назван в сводке, `test-report` загружен).
 

@@ -164,7 +164,7 @@ flowchart LR
 
 ## 11. Тесты и покрытие
 
-* 172 файла тестов бэкенда, Vitest, всё запускает `npm test`; CI прогоняет их на каждом PR (job **Gates**, обязательная проверка ветки `main`).
+* 172 файла тестов бэкенда, Vitest, всё запускает `npm test`; CI прогоняет их на каждом PR (job **Test**; обязательная проверка ветки `main` — **Gates**, она собирает результаты параллельных задач, REV-274).
 * Уровни: unit-тесты сервисов и валидации; supertest против настоящего Express-приложения (`api.routes`, `auth.routes`, `route-auth`); `mongodb-memory-server` с replica set (транзакции, уникальные индексы, 20 параллельных upsert); обработчики BullMQ; Playwright Chromium для аудита; архитектурные тесты (`tenant-guard`, `route-auth`).
 * **Покрытие** (v8, 02.12.2026, REV-179, [PR #174](https://github.com/yurykurouski/revamp-dev/pull/174)): строки **90,8 %**, ветви 84,5 %, функции 87,7 %, операторы 90,0 %. По строкам: api 84,9, workers 88,1, db 98,5, validation 99,3, shared-types 100. `npm run test:coverage` падает ниже 70 % в целом и в любом пакете; CI выкладывает HTML-отчёт. Исключены только тесты, `.d.ts` и `packages/db/src/testing`.
 * Подробно — стратегия, бизнес-критичные области, техники: [`testing-expertise.md`](testing-expertise.md).
