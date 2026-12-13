@@ -37,6 +37,25 @@
 
 Цена решения: база не проверяет внешние ключи, а часть полей — `Mixed` без схемы на уровне Mongoose. Поэтому там, где база не гарантирует целостность, её гарантирует код: Zod-схемы из `@revamp/validation` проверяют ответы LLM и запросы до записи, а переходы статусов лида проверяются таблицей `LEAD_TRANSITIONS` (раздел 7).
 
+### 2.1. Нормализация в документной базе (REV-180)
+
+Критерий «нормализация, индексы, ER-диаграмма» написан для реляционной базы. В MongoDB он выполняется так: формы нормализации применяются к коллекциям и ссылкам между ними, а каждое отступление от них — осознанная денормализация с причиной и способом держать копию верной.
+
+1. **1НФ — атомарные значения.** Каждое поле — скаляр, типизированный вложенный документ или массив со своей схемой Mongoose. Списков через запятую нет. Поля `Mixed` проверяются Zod-схемой до записи (раздел 4.6), так что и у них есть фиксированная структура.
+2. **2НФ и 3НФ — один ключ и одна сущность.** У каждой коллекции простой ключ `_id`, частичных зависимостей от составного ключа нет. Факты о другой сущности не повторяются, на неё ссылаются полем `ObjectId` с `ref` (раздел 7): студия — `tenantId`, бизнес — `businessId`, аудит — `auditId` и т. д.
+3. **Встраивать или ссылаться.** Данные встраиваются, когда их читают только вместе с родителем и их объём ограничен: отчёт аудита (оценки, нарушения axe, контакты — раздел 2), подтверждение и превью заявки владельца, `contactHold` бизнеса. Отдельная коллекция со ссылкой — когда данные растут без границы (`analyticsevents`), имеют свой жизненный цикл (`emailcampaigns`, `mvpprojects`, `lotreservations`) или общие для всех студий (`businesses`, `audits`, `lots`).
+4. **Осознанные денормализации:**
+
+| Копия | Откуда | Зачем | Как держится верной |
+| --- | --- | --- | --- |
+| `Lead.businessName`, `domain`, `niche`, `city` | `Business` | Взгляд студии на бизнес не меняется, когда общий бизнес обновляет другая студия; список лидов фильтруется и сортируется без `$lookup` | Пишутся при добавлении лида в одной транзакции с бизнесом (`addLeadToBusiness`); расхождение после — намеренное |
+| `Lot.niche`, `city` | `Business` | Замаскированная витрина (`listMaskedLots`) группирует лоты по нише и городу без соединения | Копируются при создании лота; лот не меняет бизнес |
+| `Business.contactHold` | Действующее `ContactRight` | Одна проверка «занят ли бизнес» при добавлении лида и одобрении вместо поиска по истории прав | Пишется и снимается в той же транзакции, что и право (`grantContactRight`, `endContactRight`) |
+| `tenantId` у `MvpProject`, `EmailCampaign`, `AnalyticsEvent` | `Lead.tenantId` | Изоляция студий (REV-209) одним фильтром, без чтения лида | Копирует код, который создаёт документ (packages/db AGENTS); `checkTenantLinks` находит расхождения |
+| `LotReservation.businessId`, `auditId`, `LedgerEntry.lotId`, `RightRefund.lotId`, `businessId` | Лот и удержание | Журнал платежей и возвраты остаются читаемыми, даже когда лот снят | Пишутся один раз при создании и не меняются (записи журнала только добавляются) |
+
+**Журнал платежей остаётся в MongoDB.** Отдельная реляционная база для `ledgerentries` не добавляется. Журнал только дополняется, и каждая запись пишется в той же транзакции MongoDB, что и изменение состояния, которое она фиксирует: удержание и оплата (REV-234), возврат (REV-235), частичный возврат (REV-258). От повторной записи защищают уникальные индексы `stripeEventId`, `{ reservationId, type }` и `partial_refund_once` (раздел 6). Вторая база потребовала бы согласовать две записи без общей транзакции, то есть создала бы ту проблему целостности, которой у текущего решения нет.
+
 ## 3. Модель данных
 
 База `revamp` содержит двадцать одну коллекцию: пять про лиды, две общие (`businesses`, REV-208, и `lots`, REV-232), две про реестр контактов (`contactrights`, `suppressedaddresses`, REV-224), одна про интересы студий (`interests`, REV-236), три про покупку лота (`lotreservations`, `ledgerentries`, REV-234, и `rightrefunds`, REV-258), одна про сканирования платформы (`platformscans`, REV-237), две про заявки владельцев (`ownerrequests`, REV-254, и `platformemails`, REV-255) четыре про аккаунты (REV-206, REV-207) и одна служебная — журнал миграций `schemamigrations` (REV-276). Корень модели — `Lead` (бизнес — потенциальный клиент); остальные коллекции ссылаются на него полем `leadId` (тип `ObjectId`). Схемы определены один раз в `packages/db`, а API и воркеры только реэкспортируют их (REV-48).
@@ -504,44 +523,98 @@
 
 ## 5. Логическая схема
 
+ER-диаграмма покрывает все 21 коллекцию и каждое поле-ссылку (`ObjectId` с `ref`). Подпись связи — имя поля в дочерней коллекции. Кратность в нотации «вороньей лапки»: `||` — ровно один, `|o` — ноль или один, `o{` — ноль или много, `o|` — ноль или один на другой стороне. Ссылка без `required` рисуется как `|o` на стороне родителя; связь, которую держит уникальный индекс, — как `o|` на стороне ребёнка. Полноту диаграммы проверяет `npm run docs:check-dictionary` (`[ER diagram]`, REV-180): каждая модель — сущность, каждое поле-ссылка — подписанная связь между двумя её сущностями.
+
 ```mermaid
 erDiagram
-    Lead ||--o{ Audit : "leadId"
-    Business ||--o{ Lead : "businessId (unique с tenantId)"
-    Business ||--o{ Audit : "businessId"
-    Business ||--o{ Lot : "businessId (живой лот один)"
-    Audit ||--o{ Lot : "auditId"
-    Organization ||--o{ Interest : "tenantId (unique с niche, cityKey)"
-    Organization ||--o{ LotReservation : "tenantId"
-    PlatformScan }o--o{ Business : "niche, cityKey (область, без ссылки)"
-    Lot ||--o{ LotReservation : "lotId (PENDING одна)"
-    LotReservation ||--o{ LedgerEntry : "reservationId"
-    Organization ||--o{ Lead : "tenantId"
-    Lead ||--o| MvpProject : "leadId (unique)"
-    Lead ||--o| EmailCampaign : "leadId (unique)"
-    Lead ||--o{ AnalyticsEvent : "leadId"
-    Audit ||--o{ MvpProject : "auditId"
-    MvpProject ||--o{ EmailCampaign : "mvpProjectId"
-    MvpProject ||--o{ AnalyticsEvent : "mvpProjectId"
-    EmailCampaign ||--o{ AnalyticsEvent : "campaignId"
+    %% Студии и пользователи (REV-206, REV-207)
     Organization ||--o{ Membership : "organizationId"
     User ||--o{ Membership : "userId (unique с organizationId)"
     Organization ||--o{ Invitation : "organizationId"
     User ||--o{ Invitation : "invitedBy"
+
+    %% Общий бизнес и лиды студий (REV-208, REV-209)
+    Organization |o--o{ Lead : "tenantId (unique с businessId)"
+    Business |o--o{ Lead : "businessId"
+    OwnerRequest |o--o{ Lead : "ownerRequestId"
+    Lead |o--o{ Audit : "leadId"
+    Business |o--o{ Audit : "businessId"
+
+    %% Конвейер лида: демо, письмо, события
+    Lead ||--o| MvpProject : "leadId (unique)"
+    Audit ||--o{ MvpProject : "auditId"
+    Organization |o--o{ MvpProject : "tenantId"
+    Lead ||--o| EmailCampaign : "leadId (unique)"
+    Audit |o--o{ EmailCampaign : "auditId"
+    MvpProject |o--o{ EmailCampaign : "mvpProjectId"
+    Organization |o--o{ EmailCampaign : "tenantId"
+    Lead |o--o{ AnalyticsEvent : "leadId"
+    EmailCampaign |o--o{ AnalyticsEvent : "campaignId"
+    MvpProject |o--o{ AnalyticsEvent : "mvpProjectId"
+    Organization |o--o{ AnalyticsEvent : "tenantId"
+
+    %% Реестр контактов (REV-224)
+    Organization ||--o{ ContactRight : "tenantId"
+    Business ||--o{ ContactRight : "businessId"
+    Lead ||--o{ ContactRight : "leadId"
+    OwnerRequest |o--o{ ContactRight : "ownerRequestId"
+    ContactRight |o--o| Business : "contactHold.rightId (действующее право)"
+    Organization |o--o{ Business : "contactHold.tenantId"
+    SuppressedAddress {
+        string hash "SHA-256 адреса, unique; без ссылок"
+    }
+
+    %% Лоты, интересы, сканирования (REV-232, REV-236, REV-237)
+    Business ||--o{ Lot : "businessId (живой лот один)"
+    Audit ||--o{ Lot : "auditId"
+    OwnerRequest |o--o{ Lot : "ownerRequestId (INBOUND)"
+    Organization ||--o{ Interest : "tenantId (unique с niche, cityKey)"
+    User ||--o{ Interest : "createdBy"
+    User |o--o{ PlatformScan : "requestedBy"
+
+    %% Покупка, журнал, возвраты (REV-234, REV-235, REV-258)
+    Lot ||--o{ LotReservation : "lotId (PENDING одна)"
+    Organization ||--o{ LotReservation : "tenantId"
+    Business ||--o{ LotReservation : "businessId"
+    Audit ||--o{ LotReservation : "auditId"
+    User ||--o{ LotReservation : "userId"
+    Lead |o--o{ LotReservation : "leadId"
+    ContactRight |o--o{ LotReservation : "rightId"
+    LotReservation ||--o{ LedgerEntry : "reservationId"
+    Organization ||--o{ LedgerEntry : "tenantId"
+    Lot ||--o{ LedgerEntry : "lotId"
+    ContactRight ||--o| RightRefund : "rightId (unique)"
+    LotReservation ||--o{ RightRefund : "reservationId"
+    Organization ||--o{ RightRefund : "tenantId"
+    Lot ||--o{ RightRefund : "lotId"
+    Business ||--o{ RightRefund : "businessId"
+
+    %% Заявка владельца (REV-254…REV-258)
+    Business ||--o{ OwnerRequest : "businessId"
+    Audit ||--o{ OwnerRequest : "auditId"
+    Lot |o--o{ OwnerRequest : "lotId"
+    ContactRight |o--o{ OwnerRequest : "rightId"
+    OwnerRequest |o--o{ OwnerRequest : "preview.reusedFromRequestId"
+    OwnerRequest ||--o{ PlatformEmail : "ownerRequestId"
+
+    %% Журнал миграций (REV-276): ключ — id миграции, ссылок нет
+    SchemaMigration {
+        string _id "id миграции"
+    }
 ```
 
-Лид — корень модели: `Audit`, `MvpProject`, `EmailCampaign` и `AnalyticsEvent` хранят его `_id` в поле `leadId`. Связи с лидом по `MvpProject` и `EmailCampaign` — один к одному, их держит уникальный индекс. `MvpProject.auditId`, `EmailCampaign.mvpProjectId` и `AnalyticsEvent.mvpProjectId` / `campaignId` — ссылки между остальными коллекциями. Аккаунты (REV-206) стоят отдельно от лида: лид, `MvpProject`, `EmailCampaign` и `AnalyticsEvent` ссылаются на организацию полем `tenantId` (REV-208, REV-209); `Audit` и `Business` общие и студии не принадлежат. Расширенная ER-диаграмма с полями лежит в `blueprint.md` §4.
+Лид — корень конвейера студии: `Audit`, `MvpProject`, `EmailCampaign` и `AnalyticsEvent` хранят его `_id` в поле `leadId`, `MvpProject` и `EmailCampaign` — один к одному (уникальный индекс, REV-201). `Business`, `Audit` и `Lot` общие для всех студий; студии принадлежит то, у чего есть `tenantId`. `Audit.leadId` пуст у аудитов платформы и проверок владельца, поэтому связь с лидом — «ноль или один». `Lot.ownerRequestId` обязателен только для лотов `INBOUND`. Связи по ссылкам держит код, а не база: внешних ключей и каскадного удаления в MongoDB нет (раздел 7). Диаграмма с полями лежит в `blueprint.md` §4.
 
 ## 6. Индексы и их обоснование
 
-Индексы объявлены в схемах Mongoose, и Mongoose строит их при старте приложения (`readWrite` для этого достаточно). Каждый индекс ниже связан с запросом, который я нашёл в коде API и воркеров; если запроса нет, это сказано прямо.
+Индексы объявлены в схемах Mongoose, и Mongoose строит их при старте приложения (`readWrite` для этого достаточно). Каждый индекс ниже связан с запросом, который я нашёл в коде API и воркеров; если запроса нет, это сказано прямо. Что запрос действительно выбирает этот индекс, проверено `explain` на настоящем `mongod` (раздел 6.1, REV-180).
 
 | Коллекция | Индекс | Тип | Какой запрос обслуживает |
 | --- | --- | --- | --- |
 | `leads` | `{ domain: 1 }`, `{ externalId: 1 }`, `{ phoneE164: 1 }` | однополевые | Импорт из поиска бизнесов: `Lead.find({ $or: [externalId, domain, phoneE164] })` ищет, не завели ли этот бизнес раньше (REV-35). Без индексов каждый импорт читал бы всю коллекцию |
-| `leads` | `{ status: 1 }` | однополевой | Фильтр по статусу в списке лидов, `Lead.find({ status: … })` в очереди одобрения и при старте воркеров (`AUDITED`), атомарные переходы `findOneAndUpdate({ _id, status: { $in } })` |
-| `leads` | `{ niche: 1 }` | однополевой | Фильтр по нише в списке лидов |
-| `leads` | `{ onePageBrochure: -1, createdAt: -1 }` | составной | Сортировка списка `LEAD_LIST_SORT`: сайты из одной страницы первыми, внутри группы новые первыми. Индекс повторяет порядок сортировки, поэтому база не делает сортировку в памяти при `skip` / `limit` |
+| `leads` | `{ status: 1 }` | однополевой | Восстановление зависших лидов при старте воркеров: `Lead.find({ status: 'AUDITED', … })` (`stalledAuditedLeadFilter`, REV-204). Атомарные переходы `findOneAndUpdate({ _id, status: { $in } })` идут по `_id` |
+| `leads` | `{ tenantId: 1, onePageBrochure: -1, createdAt: -1 }` | составной | Список лидов студии `LEAD_LIST_SORT` (сайты из одной страницы первыми, новые первыми) внутри `scopeFor()`: индекс повторяет фильтр студии и порядок сортировки, поэтому `skip` / `limit` идут без сортировки в памяти. Фильтр по нише (`niche`) применяется поверх этого индекса |
+| `leads` | `{ tenantId: 1, status: 1 }` | составной | Фильтр списка лидов студии по статусу (`LeadService.getLeads`) |
 | `audits` | `{ leadId: 1 }` | однополевой | Каждый запрос к аудитам: `findOne({ leadId }).sort({ createdAt: -1 })`, `findOne({ leadId, status: 'COMPLETED' })` |
 | `mvpprojects` | `{ leadId: 1 }` | **уникальный** | Один MVP на лид (REV-201) и поиск по лиду в списке (`find({ leadId: { $in } })`), в трекинге и при публикации |
 | `mvpprojects` | `{ previewSlug: 1 }` | **уникальный** | Адрес демо не должен повторяться; поиск проекта по slug в `GET /mvp/…` |
@@ -549,18 +622,17 @@ erDiagram
 | `users` | `{ email: 1 }` | **уникальный** | Вход ищет пользователя по e-mail (`User.findOne({ email })`); уникальность делает двойную регистрацию ошибкой E11000 → `409 EMAIL_TAKEN`, в том числе при гонке из 20 запросов (тест на настоящем `mongod`) |
 | `memberships` | `{ userId: 1, organizationId: 1 }` | **уникальный** составной | Один пользователь входит в студию один раз; тот же индекс обслуживает «членства пользователя» при входе и `GET /auth/me` |
 | `businesses` | `{ domain: 1 }` | **уникальный** | Добавление лида ищет и создаёт бизнес по домену (upsert с фильтром `{ domain }`); уникальность делает один бизнес на сайт и при гонке двух студий (20 параллельных добавлений на настоящем `mongod`) |
-| `leads` | `{ tenantId: 1, businessId: 1 }` | **уникальный, частичный** | Студия имеет не больше одного лида на бизнес; условие `tenantId` и `businessId` — ObjectId, поэтому лиды до разделения не ограничены. Повторное добавление — `409 LEAD_ALREADY_EXISTS` |
-| `leads` | `{ businessId: 1 }` | однополевой | Лиды бизнеса (миграция, поиск общего аудита) |
+| `leads` | `{ tenantId: 1, businessId: 1 }` | **уникальный, частичный** | Студия имеет не больше одного лида на бизнес; условие `tenantId` и `businessId` — ObjectId, поэтому лиды до разделения не ограничены. Повторное добавление — `409 LEAD_ALREADY_EXISTS`. **Только ограничение:** поиск лида студии по бизнесу (`addLeadToBusiness`) идёт по `{ businessId: 1 }`, потому что планировщик не выводит условие индекса `$type: 'objectId'` из равенства, и частичный индекс для поиска не подходит |
+| `leads` | `{ businessId: 1 }` | однополевой | Лиды бизнеса: отписка (`optOutInSession`), поиск лида студии при добавлении (`addLeadToBusiness`), миграции |
 | `audits` | `{ businessId: 1, status: 1, createdAt: -1 }` | составной | `findAuditForLead`, `auditBelongsToLead` и добавление лида ищут самый новый `COMPLETED`-аудит бизнеса; без индекса каждый такой запрос просматривал бы все завершённые аудиты |
 | `memberships` | `{ organizationId: 1 }` | однополевой | «Участники студии» на экране «Команда» и подсчёт владельцев при смене роли (REV-207) |
 | `invitations` | `{ tokenHash: 1 }` | **уникальный** | Страница присоединения и принятие ищут приглашение по хэшу токена из ссылки; уникальность исключает два приглашения с одним токеном |
 | `invitations` | `{ organizationId: 1, createdAt: -1 }` | составной | Список действующих приглашений студии на экране «Команда», новые первыми |
 | `contactrights` | `{ tenantId: 1, businessId: 1, expiresAt: -1 }` | составной | Действующее право студии на бизнес (`findActiveContactRight`): одобрение и отправка (REV-226) |
-| `contactrights` | `{ businessId: 1, expiresAt: -1 }`, `{ leadId: 1 }` | составной, однополевой | История прав бизнеса и право лида (дашборд, REV-228) |
+| `contactrights` | `{ leadId: 1 }` | однополевой | Право лида (`findActiveContactRight` по `leadId`, дашборд, REV-228) |
 | `suppressedaddresses` | `{ hash: 1 }` | **уникальный** | Проверка адреса при выдаче права и одобрении; один хэш на адрес |
 | `lots` | `{ businessId: 1 }` с условием `live: true` | **уникальный, частичный** | У бизнеса не больше одного живого лота (`DRAFT`, `OPEN`, `RESERVED`); второй `POST /admin/lots` — `409 LOT_ALREADY_LIVE`, в том числе при гонке. Поле `live` снимается у `SOLD` и `WITHDRAWN`, поэтому снятый лот не мешает новому |
 | `lots` | `{ status: 1, niche: 1, city: 1, band: 1 }` | составной | Список `GET /admin/lots` по статусу и будущая витрина студий по нише, городу и полосе (REV-233) |
-| `lots` | `{ auditId: 1 }` | однополевой | Лоты аудита |
 | `lotreservations` | `{ lotId: 1 }` с условием `status: PENDING` | **уникальный, частичный** | Не больше одного ожидающего удержания на лот: вторая защита за сравнением-и-заменой самого лота (`OPEN` → `RESERVED`) |
 | `lotreservations` | `{ paymentIntentId: 1 }` | **уникальный, разреженный** | Вебхук находит удержание по PaymentIntent; у удержания без оплаты (ещё не создан) поля нет |
 | `lotreservations` | `{ tenantId: 1, status: 1 }` | составной | Предел `MAX_PURCHASED_RIGHTS_PER_STUDIO`: счёт ожидающих удержаний студии |
@@ -569,37 +641,121 @@ erDiagram
 | `ledgerentries` | `{ stripeEventId: 1 }` | **уникальный, разреженный** | Повторное событие Stripe не пишет вторую запись |
 | `ledgerentries` | `{ reservationId: 1, type: 1 }` | **уникальный, частичный** | Для типов `PAYMENT_CREATED`, `PAYMENT_SUCCEEDED`, `BUSINESS_INVALID`, `REFUND_CREATED`, `REFUND_SUCCEEDED`: у удержания по одной записи каждого (повтор задачи не пишет дважды) |
 | `ledgerentries` | `{ type: 1, reservationId: 1 }`, имя `partial_refund_once` | **уникальный, частичный** | Для типов `PARTIAL_REFUND_CREATED`, `PARTIAL_REFUND_SUCCEEDED`, `PARTIAL_REFUND_FAILED` (REV-258): у удержания по одной записи каждого. Отдельный индекс с другим порядком ключей: Mongoose не меняет уже созданный индекс |
-| `ledgerentries` | `{ tenantId: 1, createdAt: -1 }`, `{ reservationId: 1, createdAt: 1 }` | составные | Журнал студии, новые первыми, и история одного удержания |
 | `platformscans` | `{ niche: 1, cityKey: 1 }` с условием `status` `QUEUED` или `RUNNING` | **уникальный, частичный** | Не больше одного активного сканирования на область; второй запрос — `409 SCAN_ALREADY_ACTIVE`, в том числе при гонке |
 | `platformscans` | `{ niche: 1, cityKey: 1, createdAt: -1 }` | составной | Окно повтора: последнее сканирование области (7 дней) и пауза после неудачи (24 часа) |
 | `platformscans` | `{ status: 1, createdAt: -1 }` | составной | `GET /admin/scans` по статусу, новые первыми |
 | `ownerrequests` | `{ viewTokenHash: 1 }` | **уникальный** | Ссылка владельца находит заявку по хэшу токена |
-| `ownerrequests` | `{ businessId: 1, createdAt: -1 }` | составной | Аудиты прежних заявок бизнеса при новой проверке |
+| `ownerrequests` | `{ businessId: 1, createdAt: -1 }` | составной | Аудиты прежних заявок бизнеса при новой проверке (`OwnerRequest.distinct('auditId', { businessId })`, `lots.ts`). Фильтр только по `businessId`, поэтому так же дёшево его обслуживают два других индекса с `businessId` первым ключом; планировщик выбирает между ними, а порядок `createdAt` этим запросом не используется |
+| `ownerrequests` | `{ businessId: 1, 'preview.status': 1, 'preview.readyAt': -1 }` | составной | Повторное использование готового прототипа бизнеса (`findReusableOwnerPreview`, REV-256): самое новое готовое превью |
 | `ownerrequests` | `{ status: 1, expiresAt: 1 }` | составной | Истечение ссылок по статусу |
 | `ownerrequests` | `{ 'confirmation.tokenHash': 1 }` | **уникальный**, частичный | Подтверждение находит заявку по хэшу токена из ссылки |
 | `ownerrequests` | `{ 'confirmation.withdrawTokenHash': 1 }` | **уникальный**, частичный | Ссылка отзыва находит заявку по хэшу токена (REV-258) |
 | `ownerrequests` | `{ businessId: 1, status: 1, 'consent.placement': 1 }` | составной | Хук окончания резерва находит согласия бизнеса, которые ждут (`PENDING_RESERVATION`, REV-257) |
-| `platformemails` | `{ createdAt: -1 }` | одиночный | Outbox администратора, новые первыми |
 | `rightrefunds` | `{ rightId: 1 }` | **уникальный** | Один возврат на право (REV-258) |
 | `rightrefunds` | `{ refundId: 1 }` | **уникальный**, разреженный | Вебхук находит возврат по id Stripe |
 | `rightrefunds` | `{ status: 1, updatedAt: 1 }` | составной | Подмёты: `PENDING` старше двух минут ставятся в очередь заново, `CREATED` старше часа сверяются со Stripe |
-| `rightrefunds` | `{ tenantId: 1, createdAt: -1 }` | составной | Возвраты студии, новые первыми |
 | `interests` | `{ tenantId: 1, niche: 1, cityKey: 1 }` | **уникальный** составной | Студия не заводит один интерес дважды: повтор — E11000 → `409 INTEREST_ALREADY_EXISTS` (с `details.interestId` собственного интереса); он же обслуживает «интересы студии» (`GET /interests`) |
 | `interests` | `{ niche: 1, cityKey: 1 }` | составной | Подсчёт спроса `GET /admin/demand`: группировка по нише и городу, фильтр по нише |
+| `lotreservations` | `{ rightId: 1 }` | разреженный | Удержание, выдавшее право, при частичном возврате (`writePendingRightRefund`, REV-258) |
+| `mvpprojects` | `{ tenantId: 1 }` | однополевой | Подсчёт и перенос документов студии в `migrate:tenants` (REV-209). Обычные чтения идут через `scopeFor()` с более избирательным полем, и планировщик берёт его индекс |
+| `emailcampaigns` | `{ tenantId: 1 }` | однополевой | Подсчёт и перенос документов студии в `migrate:tenants` (REV-209). Обычные чтения идут через `scopeFor()` с более избирательным полем, и планировщик берёт его индекс |
+| `analyticsevents` | `{ tenantId: 1 }` | однополевой | Подсчёт и перенос документов студии в `migrate:tenants` (REV-209). Обычные чтения идут через `scopeFor()` с более избирательным полем, и планировщик берёт его индекс |
 | `lots` | `{ status: 1, releaseAt: -1 }` | составной | `GET /lots` (REV-233): открытые лоты с `releaseAt <= now`, новые первыми, без просмотра всей коллекции |
 | `emailcampaigns` | `{ trackingToken: 1 }` | **уникальный** | Горячий путь: каждое открытие письма, клик и отписка ищут кампанию по токену (`/track/…`, публичные адреса). Уникальность не даёт двум письмам один токен |
 
-Индексы, для которых я **не нашёл запроса** в текущем коде:
+Индексы, для которых я **не нашёл запроса** в текущем коде (уникальные индексы-ограничения, которые запросы не читают, стоят в разделе 6.1):
 
 | Коллекция | Индекс | Что с ним |
 | --- | --- | --- |
+| `contactrights` | `{ businessId: 1, expiresAt: -1 }` | Каждое чтение прав идёт по студии (`{ tenantId, businessId, expiresAt }`) или по лиду (`leadId`); история прав бизнеса без студии пока не запрашивается |
+| `lots` | `{ auditId: 1 }` | Поиска лотов по аудиту нет |
+| `ledgerentries` | `{ tenantId: 1, createdAt: -1 }`, `{ reservationId: 1, createdAt: 1 }` | Заложены под журнал студии и историю удержания; экрана журнала пока нет, `scope.ledger` никто не читает |
+| `rightrefunds` | `{ tenantId: 1, createdAt: -1 }` | Заложен под список возвратов студии; такого списка пока нет |
+| `platformemails` | `{ createdAt: -1 }` | Outbox администратора сортирует по `{ createdAt: -1, _id: -1 }`; индекс без `_id` такую сортировку не покрывает, и планировщик выбирает полный просмотр с сортировкой в памяти (раздел 6.1). Коллекция маленькая (письма владельцам), поэтому это замечание, а не проблема; исправление — индекс `{ createdAt: -1, _id: -1 }` отдельным тикетом |
+| `leads` | `{ niche: 1 }` | Фильтр по нише всегда идёт внутри студии, и планировщик выбирает `{ tenantId: 1, onePageBrochure: -1, createdAt: -1 }`, а нишу проверяет по документам (раздел 6.1) |
+| `leads` | `{ onePageBrochure: -1, createdAt: -1 }` | Список без студии больше не запрашивается (REV-209): каждый список ограничен `tenantId`, и его обслуживает составной индекс студии |
 | `leads` | `{ contactEmail: 1 }` | Поиск по e-mail в списке — регулярное выражение без якоря нечувствительное к регистру, и индекс ему не помогает. Точного поиска нет |
 | `audits` | `{ status: 1 }` | Все запросы к аудитам идут от `leadId`; индекс по полю с четырьмя значениями и так малоселективен |
 | `mvpprojects` | `{ auditId: 1 }` | Поиска MVP по аудиту нет |
 | `emailcampaigns` | `{ recipientEmail: 1 }`, `{ status: 1 }` | Кампании ищутся по `leadId` или токену; выборка по статусу или адресу пока не нужна |
-| `analyticsevents` | все восемь: `leadId`, `campaignId`, `mvpProjectId`, `trackingToken`, `eventType`, `timestamp` и два составных (`{ trackingToken, eventType }`, `{ leadId, timestamp: -1 }`) | Коллекция только пишется (`create` в `tracking.service.ts`), читает её пока ничто. Индексы заложены под воронку аналитики, но каждый замедляет запись в самую быстро растущую коллекцию |
+| `analyticsevents` | `{ leadId: 1 }`, `{ campaignId: 1 }`, `{ mvpProjectId: 1 }`, `{ trackingToken: 1 }`, `{ eventType: 1 }`, `{ timestamp: 1 }`, `{ trackingToken: 1, eventType: 1 }`, `{ leadId: 1, timestamp: -1 }` | Коллекция только пишется (`create` в `tracking.service.ts`), читает её пока ничто. Индексы заложены под воронку аналитики, но каждый замедляет запись в самую быстро растущую коллекцию |
 
 Два замечания по коду, которые стоит исправить отдельным тикетом: (1) `trackingToken` и `previewSlug` объявлены с `unique: true` и `index: true` одновременно, то есть объявление избыточно (Mongoose строит из него один уникальный индекс, вреда для базы нет); (2) однополевые `leadId` и `trackingToken` в `analyticsevents` перекрыты составными индексами, начинающимися с тех же полей.
+
+### 6.1. Проверка планов запросов (`explain`, REV-180)
+
+Каждый индекс проверен на настоящем `mongod` (тот же `mongodb-memory-server`, что у остальных тестов на базе) в `packages/db/src/__tests__/real-mongo.spec.ts`, блок `index plans (REV-180)`:
+
+1. Коллекции заполняются около 2 500 документами: 5 студий, 60 бизнесов, 300 лидов, все статусы, две ниши и два города, даты за 200 дней. Так у планировщика есть конкурирующие индексы, и пробный прогон выбирает по-настоящему.
+2. Каталог `PLANS` — 47 запросов, каждый скопирован из кода, с указанием функции и файла. Для каждого `explain('executionStats')` должен показать в выигравшем плане `IXSCAN` по ожидаемому индексу, без `COLLSCAN` и без стадии `SORT`, если у запроса есть сортировка. Четыре запроса сортируют в памяти небольшую выборку после индекса (`audits` по `leadId`, оба запроса прав, `platformscans` с `_id` для устойчивого порядка), это отмечено явно. Где фильтр называет только общий первый ключ нескольких индексов, допускается любой из них (ничья).
+3. `NOT_QUERIED` — индексы без запроса, каждый с причиной: ограничения уникальности (их доказывают тесты гонок в том же файле) и незадействованные индексы из таблицы выше. Для трёх находок реальный запрос тоже прогоняется через `explain` и показан ниже.
+4. Тест-страж сравнивает все индексы, которые есть в базе после `init()`, с `PLANS` и `NOT_QUERIED`: новый индекс без запроса или причины, как и устаревшая запись, роняет тест.
+
+Таблица ниже — отчёт этого теста (`REVAMP_EXPLAIN_REPORT=<файл> npx vitest run packages/db/src/__tests__/real-mongo.spec.ts -t "index plans"`): сколько документов вернул запрос, сколько ключей индекса и документов прочитано, была ли сортировка в памяти.
+
+| Коллекция | Индекс | Запрос (источник) | Вернул | Ключей | Документов | `SORT` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `leads` | `businessId_1` | optOutInSession: Lead.find({ businessId }) (opt-out.ts) | 5 | 5 | 5 | нет |
+| `leads` | `externalId_1` | findExistingLeadIds: scope.leads.find(leadMatchFilter(...)) (discovery.service.ts) | 0 | 13 | 4 | нет |
+| `leads` | `domain_1` | findExistingLeadIds: scope.leads.find(leadMatchFilter(...)) (discovery.service.ts) | 0 | 13 | 4 | нет |
+| `leads` | `phoneE164_1` | findExistingLeadIds: scope.leads.find(leadMatchFilter(...)) (discovery.service.ts) | 0 | 13 | 4 | нет |
+| `leads` | `status_1` | recoverStalledAuditedLeads: Lead.find(stalledAuditedLeadFilter()) (stalled-lead-recovery.ts) | 11 | 12 | 12 | нет |
+| `leads` | `tenantId_1_onePageBrochure_-1_createdAt_-1` | LeadService.getLeads: scope.leads.find({}).sort(LEAD_LIST_SORT) (lead.service.ts) | 20 | 20 | 20 | нет |
+| `leads` | `tenantId_1_status_1` | LeadService.getLeads: scope.leads.countDocuments({ status }) (lead.service.ts) | 24 | 24 | 24 | нет |
+| `audits` | `leadId_1` | findAuditForLead: Audit.findOne({ leadId }).sort({ createdAt: -1 }) (audit-for-lead.ts) | 1 | 1 | 1 | да |
+| `audits` | `businessId_1_status_1_createdAt_-1` | findAuditForLead: Audit.findOne({ businessId, status: COMPLETED }).sort({ createdAt: -1 }) (audit-for-lead.ts) | 1 | 1 | 1 | нет |
+| `mvpprojects` | `leadId_1` | TrackingService: scope.mvps.findOne({ leadId }) (tracking.service.ts) | 1 | 1 | 1 | нет |
+| `mvpprojects` | `previewSlug_1` | bySecret.mvpBySlug: MvpProject.findOne({ previewSlug }) (tenant-scope.ts) | 1 | 1 | 1 | нет |
+| `mvpprojects` | `tenantId_1` | migrateTenants: MvpProject.countDocuments(missing) (tenant-migration.ts, run by hand) | 0 | 1 | 0 | нет |
+| `emailcampaigns` | `leadId_1` | outreach route: req.tenant.campaigns.findOne({ leadId }) (outreach.routes.ts) | 1 | 1 | 1 | нет |
+| `emailcampaigns` | `trackingToken_1` | bySecret.campaignByToken: EmailCampaign.findOne({ trackingToken }) (tenant-scope.ts) | 1 | 1 | 1 | нет |
+| `emailcampaigns` | `tenantId_1` | migrateTenants: EmailCampaign.countDocuments(missing) (tenant-migration.ts, run by hand) | 0 | 1 | 0 | нет |
+| `analyticsevents` | `tenantId_1` | migrateTenants: AnalyticsEvent.countDocuments(missing) (tenant-migration.ts, run by hand) | 0 | 1 | 0 | нет |
+| `users` | `email_1` | loginUser: User.findOne({ email }) (auth.service.ts) | 1 | 1 | 1 | нет |
+| `memberships` | `userId_1_organizationId_1` | findMembershipRole: Membership.findOne({ userId, organizationId }) (membership.service.ts) | 1 | 1 | 1 | нет |
+| `memberships` | `organizationId_1` | ownersLeftAfterLeaving: Membership.countDocuments({ organizationId, role }) (organization-members.ts) | 3 | 7 | 7 | нет |
+| `invitations` | `tokenHash_1` | findInvitation: Invitation.findOne({ tokenHash }) (organization-members.ts) | 1 | 1 | 1 | нет |
+| `invitations` | `organizationId_1_createdAt_-1` | listOrganizationMembers: Invitation.find({ organizationId, pending }).sort({ createdAt: -1 }) (organization-members.ts) | 5 | 8 | 8 | нет |
+| `businesses` | `domain_1` | upsertBusinessByDomain: Business.findOneAndUpdate({ domain }) (add-lead-to-business.ts) | 1 | 1 | 1 | нет |
+| `suppressedaddresses` | `hash_1` | isAddressSuppressed: SuppressedAddress.exists({ hash }) (opt-out.ts) | 1 | 1 | 1 | нет |
+| `contactrights` | `tenantId_1_businessId_1_expiresAt_-1` | findActiveContactRight({ tenantId, businessId }) (contact-rights.ts) | 0 | 3 | 3 | да |
+| `contactrights` | `leadId_1` | findActiveContactRight({ leadId }) (contact-rights.ts) | 0 | 1 | 1 | да |
+| `lots` | `businessId_1` | placeOwnerConsent: Lot.findOne({ businessId, live: true }) (owner-consent.ts) | 1 | 1 | 1 | нет |
+| `lots` | `status_1_releaseAt_-1` | listMaskedLots: Lot.aggregate([{ $match: { status: OPEN, releaseAt } }]) (lots.ts) | 34 | 34 | 34 | нет |
+| `lots` | `status_1_niche_1_city_1_band_1` | listMaskedLots: Lot.aggregate([{ $match: { status: OPEN, releaseAt, niche, band } }]) (lots.ts) | 4 | 7 | 5 | нет |
+| `interests` | `tenantId_1_niche_1_cityKey_1` | createInterest: scope.interests.findOne({ niche, cityKey }) (interest.service.ts) | 1 | 1 | 1 | нет |
+| `interests` | `niche_1_cityKey_1` | demandFor: Interest.distinct(tenantId, { niche, cityKey }) (interest-demand.ts) | 5 | 5 | 5 | нет |
+| `platformscans` | `niche_1_cityKey_1` | requestScan: PlatformScan.updateMany({ niche, cityKey, status active, updatedAt }) (scans.ts) | 0 | 1 | 1 | нет |
+| `platformscans` | `niche_1_cityKey_1_createdAt_-1` | requestScan: PlatformScan.findOne({ niche, cityKey, status not FAILED, createdAt }).sort({ createdAt: -1 }) (scans.ts) | 2 | 2 | 2 | нет |
+| `platformscans` | `status_1_createdAt_-1` | listScans: PlatformScan.find({ status }).sort({ createdAt: -1, _id: -1 }) (scan.service.ts) | 20 | 52 | 52 | да |
+| `lotreservations` | `paymentIntentId_1` | reservationByPaymentIntent: LotReservation.findOne({ paymentIntentId }) (payment-lookup.ts) | 1 | 1 | 1 | нет |
+| `lotreservations` | `tenantId_1_status_1` | reserveLot: LotReservation.countDocuments({ tenantId, status: PENDING }) (lot-purchase.ts) | 1 | 1 | 1 | нет |
+| `lotreservations` | `status_1_paidAt_1` | sweepPaidReservations: LotReservation.find({ status: PAID, paidAt }) (lot-reservation.worker.ts) | 0 | 0 | 0 | нет |
+| `lotreservations` | `status_1_expiresAt_1` (ничья) | sweepLotReservations: LotReservation.find({ status: PENDING }) (lot-reservation.worker.ts) | 4 | 4 | 4 | нет |
+| `lotreservations` | `rightId_1` | writePendingRightRefund: LotReservation.findOne({ rightId, status: SUCCEEDED }) (right-refunds.ts) | 1 | 2 | 2 | нет |
+| `ledgerentries` | `reservationId_1_type_1` | sweepStuckRefunds: LedgerEntry.countDocuments({ reservationId, type: REFUND_CREATED }) (lot-reservation.worker.ts) | 0 | 0 | 0 | нет |
+| `ownerrequests` | `businessId_1_createdAt_-1` (ничья) | createPlatformAudit: OwnerRequest.distinct(auditId, { businessId }) (lots.ts) | 3 | 3 | 3 | нет |
+| `ownerrequests` | `viewTokenHash_1` | findOwnerRequestByViewToken: OwnerRequest.findOne({ viewTokenHash }) (owner-requests.ts) | 1 | 1 | 1 | нет |
+| `ownerrequests` | `confirmation.tokenHash_1` | confirmOwnerAddress: OwnerRequest.findOneAndUpdate({ confirmation.tokenHash, ... }) (owner-requests.ts) | 0 | 1 | 1 | нет |
+| `ownerrequests` | `confirmation.withdrawTokenHash_1` | findOwnerRequestByWithdrawToken: OwnerRequest.findOne({ confirmation.withdrawTokenHash }) (owner-withdrawal.ts) | 1 | 1 | 1 | нет |
+| `ownerrequests` | `status_1_expiresAt_1` | expireOwnerRequests: OwnerRequest.updateMany({ status in expirable, expiresAt }) (owner-previews.ts) | 36 | 38 | 36 | нет |
+| `ownerrequests` | `businessId_1_preview.status_1_preview.readyAt_-1` | findReusableOwnerPreview: OwnerRequest.findOne({ businessId, preview.status: READY, ... }).sort({ preview.readyAt: -1 }) (owner-previews.ts) | 1 | 3 | 3 | нет |
+| `ownerrequests` | `businessId_1_status_1_consent.placement_1` | applyPendingOwnerConsent: OwnerRequest.find({ businessId, status: CONSENTED, consent.placement }) (owner-consent.ts) | 0 | 0 | 0 | нет |
+| `rightrefunds` | `rightId_1` | writePendingRightRefund: RightRefund.exists({ rightId }) (right-refunds.ts) | 1 | 1 | 1 | нет |
+| `rightrefunds` | `refundId_1` | rightRefundByRefundId: RightRefund.findOne({ refundId }) (payment-lookup.ts) | 1 | 1 | 1 | нет |
+| `rightrefunds` | `status_1_updatedAt_1` | createdRightRefundsToCheck: RightRefund.find({ status: CREATED, updatedAt }).sort({ updatedAt: 1 }) (right-refunds.ts) | 20 | 20 | 20 | нет |
+
+**Индексы-ограничения**, которые запросы не читают, но без которых нарушится инвариант: `lotreservations.lotId` среди `PENDING`, `ledgerentries.stripeEventId`, `ledgerentries.{ reservationId, type }` (его читает и счёт `sweepStuckRefunds`), `partial_refund_once`, `leads.{ tenantId, businessId }`. Каждое доказано тестом гонки или повтора на настоящем `mongod`.
+
+**Находки.** Реальный запрос, который планировщик обслуживает не тем индексом, что заложен:
+
+| Коллекция | Индекс | Запрос (источник) | Выбран вместо него | Вернул | Ключей | Документов | `SORT` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `leads` | `tenantId_1_businessId_1` | addLeadToBusiness: Lead.findOne({ tenantId, businessId }) (add-lead-to-business.ts) | `businessId_1` | 1 | 5 | 5 | нет |
+| `leads` | `niche_1` | LeadService.getLeads: scope.leads.find({ niche }).sort(LEAD_LIST_SORT) (lead.service.ts) | `tenantId_1_onePageBrochure_-1_createdAt_-1` | 20 | 40 | 40 | нет |
+| `platformemails` | `createdAt_-1` | listPlatformEmails: PlatformEmail.find({}).sort({ createdAt: -1, _id: -1 }) (owner-requests.ts) | `COLLSCAN` | 20 | 0 | 60 | да |
+
+Схемы и запросы в REV-180 не менялись: это задача документации, а изменение индекса меняет продакшен. Удалять незадействованные индексы (`analyticsevents`, `audits.status`, `leads.niche` и другие из таблицы выше) и добавлять `{ createdAt: -1, _id: -1 }` для outbox — отдельные решения.
 
 ## 7. Ключи и ограничения
 
@@ -608,7 +764,7 @@ erDiagram
 | Вид | Что и где |
 | --- | --- |
 | Первичный ключ | `_id` (`ObjectId`) в каждой коллекции; база создаёт уникальный индекс по нему сама |
-| Внешние ключи | `Audit.leadId`, `MvpProject.leadId` / `auditId`, `EmailCampaign.leadId` / `auditId` / `mvpProjectId`, `AnalyticsEvent.leadId` / `campaignId` / `mvpProjectId`, `Membership.userId` / `organizationId`, `Invitation.organizationId` / `invitedBy`, `Lot.businessId` / `auditId`, `Interest.tenantId` / `createdBy`, `LotReservation.tenantId` / `lotId` / `businessId` / `auditId` / `userId` / `leadId` / `rightId`, `LedgerEntry.tenantId` / `reservationId` / `lotId`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
+| Внешние ключи | Все 53 поля-ссылки (`ObjectId` с `ref`) — связи ER-диаграммы раздела 5, подпись связи — имя поля: `tenantId` у девяти коллекций, `businessId`, `leadId`, `auditId`, `lotId`, `reservationId`, `rightId`, `ownerRequestId`, `mvpProjectId`, `campaignId`, `userId`, `organizationId`, `invitedBy`, `createdBy`, `requestedBy`, `contactHold.rightId` / `contactHold.tenantId`, `preview.reusedFromRequestId`. Тип `ObjectId` с `ref` в Mongoose; **база их не проверяет и каскадного удаления нет** |
 | Уникальность | `platformscans.{niche, cityKey}` среди `QUEUED` и `RUNNING` (REV-237), `lotreservations.lotId` среди `PENDING`, `lotreservations.paymentIntentId`, `ledgerentries.stripeEventId` и `ledgerentries.{reservationId, type}` для пяти однократных типов (REV-234, REV-235) и `ledgerentries.{type, reservationId}` для трёх типов частичного возврата (`partial_refund_once`, REV-258), `rightrefunds.rightId` и `rightrefunds.refundId` (REV-258), `ownerrequests.confirmation.withdrawTokenHash` (REV-258), `interests.{tenantId, niche, cityKey}` (REV-236), `lots.businessId` среди живых лотов (частичный индекс по `live`, REV-232), `businesses.domain` и пара `leads.{tenantId, businessId}` (REV-208), `users.email`, пара `memberships.{userId, organizationId}` (REV-206), `invitations.tokenHash` (REV-207), `ownerrequests.viewTokenHash` (REV-254), `ownerrequests.confirmation.tokenHash` (REV-255), `MvpProject.leadId`, `EmailCampaign.leadId` (один к одному с лидом, REV-201), `MvpProject.previewSlug`, `EmailCampaign.trackingToken` |
 | Обязательность | `required` в схемах: для `Lead` — `businessName`, `originalUrl`, `domain`; для `EmailCampaign` — `leadId`, `senderEmail`, `recipientEmail`, `subject`, `bodyHtml`, `trackingToken` (полный список — в словаре) |
 | Допустимые значения | `enum` у `niche`, `source`, `status` (в трёх коллекциях), `operatorLocale`, `siteComplexity`, `eventType`, `impact` нарушения доступности, `measurementErrors.measurement` |
@@ -730,10 +886,11 @@ erDiagram
 | Репозиторий с доступом на чтение и README | Есть | Репозиторий публичный. README описывает запуск, роли и миграции, но модель данных описана только одной строкой в схеме каталогов: стоит добавить раздел «Database» со ссылкой на этот документ |
 | Ключи и пароли не в репозитории | Есть для БД | `.env` в `.gitignore`, пароли MongoDB генерируются. Но в `docker-compose.yml` и `.env.example` лежат локальные учётные данные MinIO `minioadmin` / `minioadmin`; это не база, но проверяющий может заметить, стоит пояснить, что это дефолт для разработки |
 | Словарь данных | Есть | Раздел 4: каждое поле с типом, обязательностью и ограничениями, поля `Mixed` и их Zod-схемы (4.6), ожидания к качеству данных (4.7). Полноту проверяет `npm run docs:check-dictionary` |
-| Логическая схема | Есть | Раздел 5 этого документа и ER-диаграмма в `blueprint.md` §4 |
+| Нормализация | Есть | Раздел 2.1: как 1НФ–3НФ применяются к документной базе, правило «встраивать или ссылаться», каждая денормализация с причиной; журнал платежей остаётся в MongoDB (REV-180) |
+| Логическая схема | Есть | Раздел 5: ER-диаграмма всех 21 коллекции со всеми полями-ссылками и кратностями, полноту проверяет `npm run docs:check-dictionary` (REV-180); диаграмма с полями в `blueprint.md` §4 |
 | DDL или миграции в Git | Есть | Схемы `packages/db`, `ensure-ready.js`, пять миграционных скриптов (раздел 9) |
 | Обоснование MongoDB, коллекции, индексы, связи | Есть | Разделы 2, 3 и 6; ADR 2 в `research.md` |
 | Ключи, ограничения, роли; не суперпользователь | Есть | Разделы 7 и 8; проверка `npm run db:check-roles` |
 | Тестовые данные и скрипты заполнения справочников | Есть | Раздел 10: `npm run db:seed` (демо-набор), `db:dump` / `db:restore`; справочники зашиты в код как `enum` |
-| Индексы с обоснованием | Есть | Раздел 6, в том числе индексы без найденного запроса |
+| Индексы с обоснованием | Есть | Раздел 6: каждый из 74 индексов с запросом, который он обслуживает, или с причиной, почему запроса нет; раздел 6.1: каждый проверен `explain` на настоящем `mongod`, тест-страж и `docs:check-dictionary` не дают списку разойтись с кодом (REV-180) |
 | Маскирование персональных данных | Частично | Хэш IP и замена пароля в логах есть; контакты лидов и `userAgent` не маскируются, `IP_SALT` не описан в `.env.example`, адрес получателя пишется в лог (раздел 11) |
