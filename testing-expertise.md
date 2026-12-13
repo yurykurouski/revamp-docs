@@ -87,7 +87,7 @@ npx vitest run -t "tenant"         # по имени теста
 
 ## 7. CI и quality gates
 
-Workflow `.github/workflows/ci.yml`, job **Gates**, запускается на каждый PR, push в `main` и вручную; это обязательная проверка защиты ветки `main` (без неё не смержить):
+Workflow `.github/workflows/ci.yml`, job **Gates**, запускается на каждый PR, push в `main` и вручную; это обязательная проверка ruleset ветки `main` (REV-275, `.github/rulesets/main.json`): в `main` попадает только PR с merge-коммитом, после зелёных `Gates` и `Stack test` на ветке, обновлённой от `main`, без обхода — и для владельца; ревью не требуется (один разработчик). Проверено: PR с красным `Gates` не смержить даже с `--admin` ([PR #198](https://github.com/yurykurouski/revamp-dev/pull/198)):
 
 1. `npm ci` (с кэшем бинарника MongoDB 7.0.14 для тестов)
 2. `npm audit --audit-level=high` — 0 уязвимостей уровня high и critical (REV-262)
