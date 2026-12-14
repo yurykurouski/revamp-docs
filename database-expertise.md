@@ -623,7 +623,7 @@ erDiagram
 | `users` | `{ email: 1 }` | **уникальный** | Вход ищет пользователя по e-mail (`User.findOne({ email })`); уникальность делает двойную регистрацию ошибкой E11000 → `409 EMAIL_TAKEN`, в том числе при гонке из 20 запросов (тест на настоящем `mongod`) |
 | `memberships` | `{ userId: 1, organizationId: 1 }` | **уникальный** составной | Один пользователь входит в студию один раз; тот же индекс обслуживает «членства пользователя» при входе и `GET /auth/me` |
 | `businesses` | `{ domain: 1 }` | **уникальный** | Добавление лида ищет и создаёт бизнес по домену (upsert с фильтром `{ domain }`); уникальность делает один бизнес на сайт и при гонке двух студий (20 параллельных добавлений на настоящем `mongod`) |
-| `leads` | `{ tenantId: 1, businessId: 1 }` | **уникальный, частичный** | Студия имеет не больше одного лида на бизнес; условие `tenantId` и `businessId` — ObjectId, поэтому лиды до разделения не ограничены. Повторное добавление — `409 LEAD_ALREADY_EXISTS`. **Только ограничение:** поиск лида студии по бизнесу (`addLeadToBusiness`) идёт по `{ businessId: 1 }`, потому что планировщик не выводит условие индекса `$type: 'objectId'` из равенства, и частичный индекс для поиска не подходит |
+| `leads` | `{ tenantId: 1, businessId: 1 }` | **уникальный, частичный** | Студия имеет не больше одного лида на бизнес; условие `tenantId` и `businessId` — ObjectId, поэтому лиды до разделения не ограничены. Повторное добавление — `409 LEAD_ALREADY_EXISTS`. **Только ограничение:** поиск лида студии по бизнесу (`addLeadToBusiness`) идёт по `{ businessId: 1 }`, потому что планировщик не выводит условие индекса `$type: 'objectId'` из равенства, и частичный индекс для поиска не подходит. **Решение REV-285:** так и оставить — индекс только ограничение, по замыслу. Поиск по `businessId_1` и так IXSCAN по очень избирательному ключу (у бизнеса единицы лидов), а снятие условия `$type` потребовало бы удалить и заново построить уникальный индекс на продакшене. Пересмотреть, только если `businessId_1` перестанет быть избирательным |
 | `leads` | `{ businessId: 1 }` | однополевой | Лиды бизнеса: отписка (`optOutInSession`), поиск лида студии при добавлении (`addLeadToBusiness`), миграции |
 | `audits` | `{ businessId: 1, status: 1, createdAt: -1 }` | составной | `findAuditForLead`, `auditBelongsToLead` и добавление лида ищут самый новый `COMPLETED`-аудит бизнеса; без индекса каждый такой запрос просматривал бы все завершённые аудиты |
 | `memberships` | `{ organizationId: 1 }` | однополевой | «Участники студии» на экране «Команда» и подсчёт владельцев при смене роли (REV-207) |
@@ -663,24 +663,11 @@ erDiagram
 | `emailcampaigns` | `{ tenantId: 1 }` | однополевой | Подсчёт и перенос документов студии в `migrate:tenants` (REV-209). Обычные чтения идут через `scopeFor()` с более избирательным полем, и планировщик берёт его индекс |
 | `analyticsevents` | `{ tenantId: 1 }` | однополевой | Подсчёт и перенос документов студии в `migrate:tenants` (REV-209). Обычные чтения идут через `scopeFor()` с более избирательным полем, и планировщик берёт его индекс |
 | `lots` | `{ status: 1, releaseAt: -1 }` | составной | `GET /lots` (REV-233): открытые лоты с `releaseAt <= now`, новые первыми, без просмотра всей коллекции |
+| `platformemails` | `{ createdAt: -1, _id: -1 }` | составной | Outbox администратора `GET /admin/platform-emails` (`listPlatformEmails`): сортировка `{ createdAt: -1, _id: -1 }` идёт по индексу, без просмотра всей коллекции и сортировки в памяти (REV-285; прежний `{ createdAt: -1 }` эту сортировку не покрывал) |
+| `ledgerentries` | `{ reservationId: 1, createdAt: 1 }` | составной | Подмёт повторов полного возврата (REV-241): записи возврата удержаний в `REFUNDING` (`refundingWithEntries`, `refund-retries.ts`) |
 | `emailcampaigns` | `{ trackingToken: 1 }` | **уникальный** | Горячий путь: каждое открытие письма, клик и отписка ищут кампанию по токену (`/track/…`, публичные адреса). Уникальность не даёт двум письмам один токен |
 
-Индексы, для которых я **не нашёл запроса** в текущем коде (уникальные индексы-ограничения, которые запросы не читают, стоят в разделе 6.1):
-
-| Коллекция | Индекс | Что с ним |
-| --- | --- | --- |
-| `contactrights` | `{ businessId: 1, expiresAt: -1 }` | Каждое чтение прав идёт по студии (`{ tenantId, businessId, expiresAt }`) или по лиду (`leadId`); история прав бизнеса без студии пока не запрашивается |
-| `lots` | `{ auditId: 1 }` | Поиска лотов по аудиту нет |
-| `ledgerentries` | `{ tenantId: 1, createdAt: -1 }`, `{ reservationId: 1, createdAt: 1 }` | Заложены под журнал студии и историю удержания; экрана журнала пока нет, `scope.ledger` никто не читает |
-| `rightrefunds` | `{ tenantId: 1, createdAt: -1 }` | Заложен под список возвратов студии; такого списка пока нет |
-| `platformemails` | `{ createdAt: -1 }` | Outbox администратора сортирует по `{ createdAt: -1, _id: -1 }`; индекс без `_id` такую сортировку не покрывает, и планировщик выбирает полный просмотр с сортировкой в памяти (раздел 6.1). Коллекция маленькая (письма владельцам), поэтому это замечание, а не проблема; исправление — индекс `{ createdAt: -1, _id: -1 }` отдельным тикетом |
-| `leads` | `{ niche: 1 }` | Фильтр по нише всегда идёт внутри студии, и планировщик выбирает `{ tenantId: 1, onePageBrochure: -1, createdAt: -1 }`, а нишу проверяет по документам (раздел 6.1) |
-| `leads` | `{ onePageBrochure: -1, createdAt: -1 }` | Список без студии больше не запрашивается (REV-209): каждый список ограничен `tenantId`, и его обслуживает составной индекс студии |
-| `leads` | `{ contactEmail: 1 }` | Поиск по e-mail в списке — регулярное выражение без якоря нечувствительное к регистру, и индекс ему не помогает. Точного поиска нет |
-| `audits` | `{ status: 1 }` | Все запросы к аудитам идут от `leadId`; индекс по полю с четырьмя значениями и так малоселективен |
-| `mvpprojects` | `{ auditId: 1 }` | Поиска MVP по аудиту нет |
-| `emailcampaigns` | `{ recipientEmail: 1 }`, `{ status: 1 }` | Кампании ищутся по `leadId` или токену; выборка по статусу или адресу пока не нужна |
-| `analyticsevents` | `{ leadId: 1 }`, `{ campaignId: 1 }`, `{ mvpProjectId: 1 }`, `{ trackingToken: 1 }`, `{ eventType: 1 }`, `{ timestamp: 1 }`, `{ trackingToken: 1, eventType: 1 }`, `{ leadId: 1, timestamp: -1 }` | Коллекция только пишется (`create` в `tracking.service.ts`), читает её пока ничто. Индексы заложены под воронку аналитики, но каждый замедляет запись в самую быстро растущую коллекцию |
+Индексов без запроса больше нет (REV-285): 20 незадействованных индексов (восемь у `analyticsevents`, `leads.niche`, `leads.contactEmail`, `leads.{ onePageBrochure, createdAt }`, `audits.status`, `mvpprojects.auditId`, `emailcampaigns.status`, `emailcampaigns.recipientEmail`, `contactrights.{ businessId, expiresAt }`, `lots.auditId`, `ledgerentries.{ tenantId, createdAt }`, `rightrefunds.{ tenantId, createdAt }` и прежний `platformemails.{ createdAt }`) схемы больше не объявляют; сами индексы удаляет миграция реестра в следующем релизе (правило «только расширение», REV-276). Индекс для будущего экрана добавляется вместе с его запросом. Уникальные индексы-ограничения, которые запросы не читают, перечислены в разделе 6.1.
 
 Два замечания по коду, которые стоит исправить отдельным тикетом: (1) `trackingToken` и `previewSlug` объявлены с `unique: true` и `index: true` одновременно, то есть объявление избыточно (Mongoose строит из него один уникальный индекс, вреда для базы нет); (2) однополевые `leadId` и `trackingToken` в `analyticsevents` перекрыты составными индексами, начинающимися с тех же полей.
 
@@ -746,6 +733,8 @@ erDiagram
 | `rightrefunds` | `rightId_1` | writePendingRightRefund: RightRefund.exists({ rightId }) (right-refunds.ts) | 1 | 1 | 1 | нет |
 | `rightrefunds` | `refundId_1` | rightRefundByRefundId: RightRefund.findOne({ refundId }) (payment-lookup.ts) | 1 | 1 | 1 | нет |
 | `rightrefunds` | `status_1_updatedAt_1` | createdRightRefundsToCheck: RightRefund.find({ status: CREATED, updatedAt }).sort({ updatedAt: 1 }) (right-refunds.ts) | 20 | 20 | 20 | нет |
+| `platformemails` | `createdAt_-1__id_-1` | listPlatformEmails: PlatformEmail.find({}).sort({ createdAt: -1, _id: -1 }).limit(20) (owner-requests.ts) | 20 | 20 | 20 | нет |
+| `ledgerentries` | `reservationId_1_createdAt_1` | refundingWithEntries: LedgerEntry.find({ reservationId in, type in }).sort({ createdAt: 1, _id: 1 }) (refund-retries.ts) | 5 | 21 | 20 | да |
 
 **Индексы-ограничения**, которые запросы не читают, но без которых нарушится инвариант: `lotreservations.lotId` среди `PENDING`, `ledgerentries.stripeEventId`, `ledgerentries.{ reservationId, type }` (его читает и счёт `sweepStuckRefunds`), `partial_refund_once`, `refund_attempt_once` (REV-241), `leads.{ tenantId, businessId }`. Каждое доказано тестом гонки или повтора на настоящем `mongod`.
 
@@ -754,10 +743,10 @@ erDiagram
 | Коллекция | Индекс | Запрос (источник) | Выбран вместо него | Вернул | Ключей | Документов | `SORT` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `leads` | `tenantId_1_businessId_1` | addLeadToBusiness: Lead.findOne({ tenantId, businessId }) (add-lead-to-business.ts) | `businessId_1` | 1 | 5 | 5 | нет |
-| `leads` | `niche_1` | LeadService.getLeads: scope.leads.find({ niche }).sort(LEAD_LIST_SORT) (lead.service.ts) | `tenantId_1_onePageBrochure_-1_createdAt_-1` | 20 | 40 | 40 | нет |
-| `platformemails` | `createdAt_-1` | listPlatformEmails: PlatformEmail.find({}).sort({ createdAt: -1, _id: -1 }) (owner-requests.ts) | `COLLSCAN` | 20 | 0 | 60 | да |
 
-Схемы и запросы в REV-180 не менялись: это задача документации, а изменение индекса меняет продакшен. Удалять незадействованные индексы (`analyticsevents`, `audits.status`, `leads.niche` и другие из таблицы выше) и добавлять `{ createdAt: -1, _id: -1 }` для outbox — отдельные решения.
+Это ожидаемо: индекс — только ограничение (решение REV-285, раздел 6).
+
+REV-180 только задокументировал находки; REV-285 их исправил: outbox получил индекс `{ createdAt: -1, _id: -1 }` (строка в таблице планов выше), а незадействованные индексы схемы больше не объявляют (раздел 6).
 
 ## 7. Ключи и ограничения
 
