@@ -162,7 +162,7 @@ Only the routes below are limited; the rest of the API applies no request quota.
 | `POST /auth/register` (REV-211) | client address | 5 per 3600 s | `AUTH_REGISTER_RATE_LIMIT`, `AUTH_REGISTER_RATE_WINDOW_SECONDS` |
 | `POST /auth/login` (REV-211) | client address | 20 per 300 s | `AUTH_LOGIN_RATE_LIMIT`, `AUTH_LOGIN_RATE_WINDOW_SECONDS` |
 | `POST /public/checks`, the confirmation, retry and consent calls (REV-254 to REV-257) | client address, **one shared budget** | 5 per 3600 s | `PUBLIC_CHECK_RATE_LIMIT`, `PUBLIC_CHECK_RATE_WINDOW_SECONDS` |
-| `POST /public/checks`, after the captcha | the site's domain | 3 per 86400 s | `PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, `PUBLIC_CHECK_DOMAIN_RATE_WINDOW_SECONDS` |
+| `POST /public/checks`, after the captcha | the site's registrable domain (REV-261: subdomains share it; public suffix list with its private section, so `clinic-a.github.io` is its own) | 3 per 86400 s | `PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, `PUBLIC_CHECK_DOMAIN_RATE_WINDOW_SECONDS` |
 | `GET /public/captcha`, `GET /public/checks/{viewToken}`, `POST /public/confirm` | client address | 120 per 3600 s | `PUBLIC_VIEW_RATE_LIMIT`, window `PUBLIC_CHECK_RATE_WINDOW_SECONDS` |
 | `POST /public/withdrawals/lookup`, `POST /public/withdrawals` (REV-258) | client address, a separate budget so a withdrawal link keeps working | 120 per 3600 s | `PUBLIC_VIEW_RATE_LIMIT`, window `PUBLIC_CHECK_RATE_WINDOW_SECONDS` |
 | `POST /public/checks/{viewToken}/confirmations` | the request, and the address (a hash, never the address); only attempts that passed the state and address rules count | 3 per 86400 s each | `OWNER_CONFIRM_RATE_LIMIT`, `OWNER_CONFIRM_RATE_WINDOW_SECONDS` |

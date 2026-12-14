@@ -2307,7 +2307,8 @@ paths:
 
         Order of steps: the body is validated, then the per-IP limit (`public-check-ip`, `PUBLIC_CHECK_RATE_LIMIT`, 5 per
         `PUBLIC_CHECK_RATE_WINDOW_SECONDS`, 3600 s), then the captcha, then the per-domain limit (`public-check-domain`,
-        `PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, 3 per `PUBLIC_CHECK_DOMAIN_RATE_WINDOW_SECONDS`, 86400 s), then the service. A `400`
+        `PUBLIC_CHECK_DOMAIN_RATE_LIMIT`, 3 per `PUBLIC_CHECK_DOMAIN_RATE_WINDOW_SECONDS`, 86400 s, counted per registrable
+        domain since REV-261, so `a.example.com` and `b.example.com` share one budget), then the service. A `400`
         therefore uses no budget when the body fails Zod validation. A refusal after the per-IP limiter does count against
         the per-IP budget: `CAPTCHA_FAILED` and the service's `VALIDATION_ERROR` ("The URL is not valid", "The site address
         could not be found"); the latter also counts against the per-domain budget once the captcha passed. The per-IP
