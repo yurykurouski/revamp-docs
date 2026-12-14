@@ -2136,6 +2136,46 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /admin/refunds/failed:
+    get:
+      tags: [Admin]
+      operationId: listFailedRefunds
+      summary: List full refunds whose three retries failed, newest failure first
+      description: |
+        Platform administrators only (REV-241). When Stripe reports a full refund of a reservation failed or canceled,
+        the workers retry it at most 3 times, at least an hour after the last failure, each attempt with its own
+        idempotency key (`refund-<reservationId>-<n>`) and ledger entry. A reservation whose third retry failed too stays
+        `REFUNDING` and is listed here. The admin refunds it in the Stripe dashboard; Stripe's `refund.updated` event with
+        status `succeeded` then finishes the reservation and it leaves the list. No card data is returned: the
+        PaymentIntent id is what to look up in Stripe. Unpaginated, because the list stays tiny.
+      responses:
+        '200':
+          description: The exhausted refunds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/FailedRefund' }
+              example:
+                success: true
+                data:
+                  - reservationId: 6757c2d09d4e5a0012ab3701
+                    tenantId: 6757c2d09d4e5a0012ab3001
+                    lotId: 6757c2d09d4e5a0012ab3501
+                    amountCents: 14900
+                    currency: EUR
+                    attempts: 3
+                    reason: charge_disputed
+                    lastFailedAt: '2026-12-14T18:00:00.000Z'
+                    paymentIntentId: pi_3QexampleA1b2C3d4
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /admin/simulations:
     post:
       tags: [Admin]
@@ -3053,6 +3093,22 @@ components:
           example: { success: false, error: { code: OWNER_WITHDRAWAL_INVALID, message: This withdrawal link is not valid } }
 
   schemas:
+    FailedRefund:
+      type: object
+      description: A full refund whose three retries failed (REV-241). No card data.
+      required: [reservationId, tenantId, lotId, amountCents, currency, attempts, lastFailedAt, paymentIntentId]
+      properties:
+        reservationId: { type: string }
+        tenantId: { type: string, description: The studio that paid }
+        lotId: { type: string }
+        amountCents: { type: integer, minimum: 0 }
+        currency: { type: string, example: EUR }
+        attempts: { type: integer, description: Retries made after the first refund (3) }
+        reason:
+          type: string
+          description: The latest failure's reason, Stripe's error code or the event's failure reason, if any
+        lastFailedAt: { type: string, format: date-time }
+        paymentIntentId: { type: string, description: The PaymentIntent to look up in Stripe }
     ObjectId:
       type: string
       pattern: '^[0-9a-fA-F]{24}$'

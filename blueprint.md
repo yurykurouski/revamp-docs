@@ -1008,7 +1008,9 @@ interface ILotReservationDocument {
 interface ILedgerEntryDocument {   // только добавление
   tenantId: Types.ObjectId; reservationId: Types.ObjectId; lotId: Types.ObjectId;
   type: 'PAYMENT_CREATED' | 'PAYMENT_SUCCEEDED' | 'PAYMENT_FAILED' | 'PAYMENT_CANCELED' | 'REFUND_CREATED' | 'REFUND_SUCCEEDED' | 'REFUND_FAILED' | 'BUSINESS_INVALID'
-    | 'PARTIAL_REFUND_CREATED' | 'PARTIAL_REFUND_SUCCEEDED' | 'PARTIAL_REFUND_FAILED';   // REV-258: по одному разу на удержание
+    | 'PARTIAL_REFUND_CREATED' | 'PARTIAL_REFUND_SUCCEEDED' | 'PARTIAL_REFUND_FAILED'   // REV-258: по одному разу на удержание
+    | 'REFUND_RETRY_CREATED';   // REV-241: повтор полного возврата, по одному на попытку
+  attempt?: number;   // REV-241: номер повтора 1–3 у REFUND_RETRY_CREATED и у REFUND_FAILED отказанного повтора (индекс refund_attempt_once)
   amountCents: number; currency: string;
   paymentIntentId?: string; refundId?: string; stripeEventId?: string; reason?: string;
 }
@@ -1280,6 +1282,7 @@ interface IInvitation {                      // REV-207
 | `POST` | `/admin/lots` | Лот `DRAFT` из самого нового `COMPLETED`-аудита бизнеса: `201` с лотом. `409 NO_COMPLETED_PLATFORM_AUDIT`, `LOT_NOT_PRICEABLE`, `LOT_NOT_ELIGIBLE`, `LOT_ALREADY_LIVE` | `CreateLotSchema`: `{ businessId }` |
 | `POST` | `/admin/lots/:id/open` | `DRAFT` → `OPEN`; `releaseAt` — слот выпуска (REV-237: фиксированный час UTC, не в прошлом, иначе `400 RELEASE_TIME_NOT_ALLOWED`), по умолчанию ближайший слот. `200` с лотом; `404 LOT_NOT_FOUND`; `409 LOT_TRANSITION_NOT_ALLOWED`, `LOT_NOT_ELIGIBLE` (бизнес отказался или взят студией после создания лота) | `OpenLotSchema`: `{ releaseAt?: ISO-дата }` |
 | `POST` | `/admin/lots/:id/withdraw` | Любой живой лот → `WITHDRAWN`, `withdrawReason: admin`. `200` с лотом; `404 LOT_NOT_FOUND`; `409 LOT_TRANSITION_NOT_ALLOWED` | — |
+| `GET` | `/admin/refunds/failed` | REV-241: полные возвраты, у которых все три повтора не прошли (удержание `REFUNDING`), новые сбои первыми: `200 { data: [{ reservationId, tenantId, lotId, amountCents, currency, attempts, reason?, lastFailedAt, paymentIntentId }] }`, без данных карты. Администратор делает возврат в панели Stripe; событие `refund.updated` `succeeded` завершает удержание, и оно уходит из списка | — |
 | `GET` | `/admin/lots` | Лоты, новые первыми: `200 { data: ILot[], pagination: { page, limit, total, totalPages } }`; `priceCents` — цена по аудиту, у `OPEN`-лотов с `releaseAt <= now` добавлено необязательное `currentPriceCents` (REV-242) | `AdminLotsQuerySchema`: `status?`, `page` (≥ 1, по умолчанию 1), `limit` (1–100, по умолчанию 20) |
 
 Платформенный аудит и воркеры: сначала разворачиваются воркеры, потом API, иначе задача `platform-audit` останется без обработчика.
@@ -1368,7 +1371,8 @@ sequenceDiagram
         API->>S: Возврат (refund)
         S->>API: refund.updated succeeded
         API->>DB: REFUNDING → REFUNDED, запись REFUND_SUCCEEDED
-        Note over API,S: refund.failed пишет REFUND_FAILED, удержание остаётся REFUNDING; автоматического повтора пока нет (REV-241)
+        Note over API,S: refund.failed пишет REFUND_FAILED, удержание остаётся REFUNDING
+        Note over W,S: REV-241: подмёт (e) повторяет возврат не чаще раза в час, не больше 3 раз (ключ refund-<reservationId>-<n>, REFUND_RETRY_CREATED); после третьего сбоя удержание видно в GET /admin/refunds/failed
     end
 ```
 
