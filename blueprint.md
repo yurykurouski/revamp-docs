@@ -1157,7 +1157,7 @@ interface IInvitation {                      // REV-207
 | `409` | `LOT_TRANSITION_NOT_ALLOWED` | `POST /admin/lots/:id/open`, `POST /admin/lots/:id/withdraw`: статус лота не допускает изменение (`open` — только из `DRAFT`) (REV-232) |
 | `404` | `PLATFORM_AUDIT_NOT_FOUND` | `GET /admin/platform-audits/:id`: аудита нет или это аудит лида студии (REV-232) |
 | `409` | `NO_COMPLETED_PLATFORM_AUDIT` | `POST /admin/lots`: у бизнеса нет завершённого аудита (REV-232) |
-| `429` | `RATE_LIMITED` | `GET /lots`: студия превысила лимит запросов, `details.retryAfterSeconds`, заголовок `Retry-After` (REV-233) |
+| `429` | `RATE_LIMITED` | Превышен лимит запросов: `GET /lots` на студию (REV-233), вход, регистрация и публичная проверка (REV-211, REV-254), весь API на IP-адрес и маршруты `/track` на IP и на токен кампании (REV-195); `details.retryAfterSeconds`, заголовок `Retry-After` |
 | `503` | `LISTINGS_UNAVAILABLE` | `GET /lots`: хранилище лимита (Redis) недоступно или не ответило за 500 мс; запрос отклоняется, а не пропускается (REV-233) |
 | `404` | `INTEREST_NOT_FOUND` | `DELETE /interests/:id`: интереса нет или он другой студии (REV-236) |
 | `409` | `INTEREST_ALREADY_EXISTS` | `POST /interests`: у студии уже есть такая пара ниша и город, `details.interestId` — её собственный интерес (REV-236) |
@@ -1170,6 +1170,7 @@ interface IInvitation {                      // REV-207
 | `400` | `CAPTCHA_FAILED` | `POST /public/checks`: Cloudflare Turnstile отклонил токен (REV-254) |
 | `503` | `CAPTCHA_UNAVAILABLE` | `POST /public/checks`: Turnstile не ответил, ответил не 2xx или за 5 с (REV-254) |
 | `503` | `CHECKS_UNAVAILABLE` | `/public/checks`: хранилище лимита (Redis) недоступно; запрос отклоняется, а не пропускается (REV-254) |
+| `503` | `RATE_LIMIT_UNAVAILABLE` | Хранилище общего лимита API или лимитов `/track` недоступно и лимит закрыт при сбое. Сейчас эти лимиты пропускают запрос при сбое Redis, поэтому код не возвращается (REV-195) |
 | `404` | `OWNER_REQUEST_NOT_FOUND` | `GET /public/checks/:viewToken`: заявки нет или срок её ссылки истёк; один ответ на оба случая (REV-254) |
 | `400` | `OWNER_ADDRESS_NOT_ALLOWED` | `POST /public/checks/:viewToken/confirmations`: адрес не найден на сайте и не на домене бизнеса (для бесплатной почты — только адрес с сайта) (REV-255) |
 | `409` | `OWNER_REQUEST_WRONG_STATE` | `POST /public/checks/:viewToken/confirmations`: заявка не в `AUDITED` / `CONFIRMATION_SENT`, `details.status` (REV-255) |

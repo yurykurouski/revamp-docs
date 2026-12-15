@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.13.0
+  version: 2.14.0
   description: |
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -18,6 +18,9 @@ info:
     * **Owner check:** the nine `/public/*` operations (tag *Owner check*, REV-254 to REV-259) are the public check a
       business owner runs on their own site. They need no account: the captcha, the view token, the confirmation token
       and the withdrawal token are the credentials, and every one is rate limited (see `guides/concepts.md`).
+    * **Rate limits (REV-195):** every operation except `GET /health` and `POST /payments/webhook` counts against a
+      per-client-address limit (600 per 60 s, `API_RATE_LIMIT`); over it the answer is `429 RATE_LIMITED` with
+      `Retry-After`. Some routes add stricter limits (see `guides/concepts.md`).
     * **Studios (tenants):** every lead, MVP, campaign and event belongs to the caller's studio. A record of another
       studio answers the same `404` as a missing one.
     * **Roles:** `owner` (everything, plus members), `operator` (reads and writes), `viewer` (reads only; every
@@ -2227,6 +2230,7 @@ paths:
           content:
             image/gif:
               schema: { type: string, format: binary }
+        '429': { $ref: '#/components/responses/TrackRateLimited' }
 
   /track/click/{token}:
     get:
@@ -2241,6 +2245,7 @@ paths:
           description: Redirect to the published prototype
           headers:
             Location: { schema: { type: string, format: uri } }
+        '429': { $ref: '#/components/responses/TrackRateLimited' }
 
   /track/mvp-event:
     post:
@@ -2269,6 +2274,7 @@ paths:
                   success: { type: boolean, enum: [true] }
                   engaged: { type: boolean, description: Whether this event moved the lead to ENGAGED }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TrackRateLimited' }
 
   /track/unsubscribe/{token}:
     parameters:
@@ -2290,6 +2296,7 @@ paths:
           content:
             text/html:
               schema: { type: string }
+        '429': { $ref: '#/components/responses/TrackRateLimited' }
     post:
       tags: [Tracking]
       operationId: unsubscribe
@@ -2320,6 +2327,7 @@ paths:
           content:
             text/html:
               schema: { type: string }
+        '429': { $ref: '#/components/responses/TrackRateLimited' }
 
   /track/revamp-tracker.js:
     get:
@@ -3071,6 +3079,21 @@ components:
           example:
             success: false
             error: { code: RATE_LIMITED, message: 'Too many requests, try again later', details: { retryAfterSeconds: 1800 } }
+    TrackRateLimited:
+      description: |
+        `RATE_LIMITED` (REV-195): the campaign token (30 per 600 s) or, except on unsubscribe, the client address (300
+        per 60 s) used its requests for this window; `details.retryAfterSeconds`. The answer is JSON, also on the pixel and
+        the HTML routes. Every answer a limiter lets through carries `RateLimit-Limit` and `RateLimit-Remaining`.
+      headers:
+        Retry-After: { schema: { type: integer }, description: Seconds until the window ends }
+        RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+        RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            success: false
+            error: { code: RATE_LIMITED, message: 'Too many requests, try again later', details: { retryAfterSeconds: 420 } }
     ChecksUnavailable:
       description: '`CHECKS_UNAVAILABLE`: the limit store (Redis) is not ready or did not answer in 500 ms; the request is refused, not let through'
       content:
@@ -3179,6 +3202,7 @@ components:
         - NO_COMPLETED_PLATFORM_AUDIT
         - RATE_LIMITED
         - LISTINGS_UNAVAILABLE
+        - RATE_LIMIT_UNAVAILABLE
         - INTEREST_NOT_FOUND
         - INTEREST_ALREADY_EXISTS
         - INTEREST_LIMIT_REACHED
