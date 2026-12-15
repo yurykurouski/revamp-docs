@@ -215,6 +215,9 @@ flowchart LR
 | Компоненты | `components/__tests__` (27) | Формы и их валидация, состояния загрузки и ошибок, ревью лида, инструменты дизайна |
 | Страницы и маршруты (интеграционные) | `pages/__tests__` (6), `routes/__tests__` (2) | `ReviewQueuePage` и `AppShell` рендерят настоящие `AppRoutes` с React Query и роутером и подменённым `fetch`: навигация, выбор лида, фильтры, вход и права |
 | Логика, тема, i18n | `utils/__tests__` (12), `theme`, `i18n` | Очередь ревью, стадии, контраст темы, полнота локалей |
+| Браузерные e2e (REV-213) | `e2e/*.e2e.ts` (2), Playwright + Chromium | Собранный дашборд против настоящего API: владелец входит, находит демо-лид в «Needs you» и проходит шаги Audit → Prototype → Email; наблюдатель видит тот же лид только для чтения (уведомление `read-only-notice`, Approve и Reject отключены, Add lead и Find businesses скрыты). Падение на любой необработанной ошибке страницы |
+
+`npm run test:e2e` (REV-213, `scripts/e2e.ts`) поднимает одноразовую систему: MongoDB в памяти (replica set, `mongodb-memory-server`) с демо-данными (`buildDemoDataset` / `seedDemoDataset`), production-сборку дашборда за `vite preview` и API на свободных портах с окружением, собранным с нуля (корневой `.env` не читается). Воркеры и MinIO не запускаются, поэтому ни аудит, ни генерация, ни отправка невозможны; спеки только читают и никогда не нажимают Approve, Send test, Regenerate, Reject, Retry или Add lead. Нужен только Redis (`npm run docker:up`) для счётчиков лимитов. После прогона процессы, порты и временная папка удаляются, в том числе при падении и Ctrl+C. В CI это обязательная задача `E2E` (её ждёт `Gates`): Redis — сервис-контейнер на том же закреплённом образе, что и в `docker/compose/data-services.yml`, один повтор, при падении трейс и скриншот выгружаются артефактом `playwright-report`. Спеки опираются на роли, видимый текст и `data-testid`, поэтому их стабильность — часть контракта (`apps/dashboard/AGENTS.md`).
 
 Каждое изменение дашборда в пайплайне тикета дополнительно проверяется вручную в Chrome без новых ошибок в консоли.
 
@@ -309,12 +312,12 @@ flowchart LR
 | 19 | Корректная обработка 401/403/404/500 | Есть | Раздел 8 |
 | 20 | Skeleton / загрузка для всех асинхронных операций | Частично | Индикаторы есть в 19 компонентах; стоит пройтись по каждому запросу и убедиться, что пустой экран при загрузке нигде не виден |
 | 21 | Unit-тесты ≥ 3 ключевых компонентов/сервисов | Есть | 708 тестов, раздел 10 |
-| 22 | Integration/e2e тесты (1–2) | Частично | Интеграционные тесты страниц с настоящим роутером есть (`ReviewQueuePage.spec.ts`, `AppShell.spec.ts`); **браузерного e2e нет — добавить 1–2 сценария Playwright** (вход → очередь → открыть лид), Playwright уже стоит в монорепозитории. Задача — [REV-213](https://linear.app/revamp-proect/issue/REV-213/dashboard-browser-e2e-tests-with-playwright-for-sign-in-and-lead) |
+| 22 | Integration/e2e тесты (1–2) | Есть | Интеграционные тесты страниц с настоящим роутером (`ReviewQueuePage.spec.ts`, `AppShell.spec.ts`) и два браузерных e2e-сценария Playwright (REV-213, раздел 10): вход владельца → очередь → лид → шаги Audit, Prototype, Email, и вход наблюдателя → лид только для чтения. `npm run test:e2e` на одноразовой системе, обязательная задача `E2E` в CI. Визуальная регрессия и мобильный e2e (REV-214) вне объёма |
 | 23 | Нет инлайн-стилей без причины, одного компонента на всё, секретов в коде, необработанных ошибок API, `any` без причины | Есть | Три `style` с вычисляемыми значениями (раздел 3), 0 `any` |
 
 **Итог.** Обязательная документация закрыта полностью. По коду закрыто большинство минимальных пунктов; до встречи с экспертом стоит закрыть два пробела, на каждый заведена задача в Linear (проект Revamp: Lead Generation SaaS (Diploma)). Пункты 16 и 17 (`ErrorBoundary` и логирование) закрыты в [REV-212](https://linear.app/revamp-proect/issue/REV-212/dashboard-global-errorboundary-and-client-error-logging).
 
-1. Один-два e2e-сценария на Playwright (пункт 22) — [REV-213](https://linear.app/revamp-proect/issue/REV-213/dashboard-browser-e2e-tests-with-playwright-for-sign-in-and-lead).
+1. ~~Один-два e2e-сценария на Playwright (пункт 22)~~ — закрыто в [REV-213](https://linear.app/revamp-proect/issue/REV-213/dashboard-browser-e2e-tests-with-playwright-for-sign-in-and-lead) (15.12.2026).
 2. Проверка мобильного вида на 375 px со скриншотами (пункт 14) — [REV-214](https://linear.app/revamp-proect/issue/REV-214/dashboard-check-and-fix-the-mobile-layout-at-375-px-on-every-page).
 
 Для максимальной оценки направление 4 (UI/UX) закрыто. Направление 3 (Performance) продвинуто REV-248: сначала замер, затем lazy loading страниц и предзагрузка, цифры до и после приведены в §11. Следующие шаги — разделение словарей и `React.memo` там, где профилирование покажет лишние перерисовки.
