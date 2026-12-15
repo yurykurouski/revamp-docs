@@ -2,6 +2,22 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.15.0] — 2026-12-15
+
+### Added
+- **`GET /openapi.json` (REV-178).** The API serves this specification, public, cached for five minutes.
+
+### Changed
+- **The specification is generated from code (REV-178).** Every operation, parameter, request and response schema now comes from the operation registry in `apps/api/src/openapi/` and the Zod schemas of `@revamp/validation`; `openapi.yaml` is written by `npm run docs:openapi` and is no longer edited by hand. `tools/generate-request-schemas.mjs` and `schemas/requests.yaml` are removed (request schemas are now components of the document).
+- Response schemas follow the `shared-types` interfaces exactly, so fields the hand-written ones lacked are now documented: `ownerRequestId`, `ownerConsentEmail`, `ownerConsentedAt` and `generationFailure` on `Lead` and `LeadListItem`; `origin` on `Lot`; `verifiedOwnerRequest` on `MaskedLot`; `requestedProvider`, `requestedModel`, `comparisonBannerUrl` and `versions[].jobId` on `MvpProject`; `Lot.withdrawReason` gains `invalid_business` and `superseded_by_inbound`. Required lists match the interfaces. No response of the API changed.
+- Query parameters follow their Zod schemas: `GET /leads` `status` and `niche` are documented as strings (the API never checked them against an enum), `GET /discovery/reverse-geocode` `lat` and `lng` are required.
+- `servers` is the relative `/api/v1`, so the served document works on any host.
+
+## [2.14.0] — 2026-12-15
+
+### Added
+- **Rate limits (REV-195).** Every operation except `GET /health` and `POST /payments/webhook` counts against a per-client-address limit (600 per 60 s); the `/track` routes add a per-address limit (300 per 60 s, not on unsubscribe) and a per-campaign-token limit (30 per 600 s). Over a limit: `429 RATE_LIMITED` with `Retry-After`. New error code `RATE_LIMIT_UNAVAILABLE` (503), not returned while these limits fail open.
+
 ## [2.13.0] — 2026-12-10
 
 ### Added

@@ -16,27 +16,23 @@ api-docs/
 ├── README.md                     # this page: contents and documentation strategy
 ├── CHANGELOG.md                  # changes to the API surface, per ticket
 ├── reference/
-│   ├── openapi.yaml              # the specification (source, OpenAPI 3.0.3)
+│   ├── openapi.yaml              # the specification, OpenAPI 3.0.3, generated from Revamp-dev's code (REV-178)
 │   ├── openapi.bundled.yaml      # the same in one file, for tools that do not follow $ref (generated)
 │   ├── index.html                # static Redoc site built from the bundle (generated)
 │   └── redocly.yaml              # lint rules
-├── schemas/
-│   └── requests.yaml             # request bodies and queries, generated from the Zod schemas
 ├── guides/
 │   ├── getting-started.md        # setup, token, first call, envelope
 │   ├── authentication.md         # JWT, public routes, roles, studio isolation, invitations, security notes
 │   ├── concepts.md               # architecture, request lifecycle, lead lifecycle, async jobs, pagination,
 │   │                             # idempotency, rate limits, versioning, data conventions
-│   ├── errors.md                 # error structure, taxonomy of all 91 codes, recovery
+│   ├── errors.md                 # error structure, taxonomy of the error codes, recovery
 │   └── tutorial-lead-to-outreach.md
-├── examples/
-│   ├── walkthrough.sh            # the tutorial as a runnable curl + jq script (stops before approval)
-│   └── revamp.http               # requests for VS Code REST Client / JetBrains HTTP Client
-└── tools/
-    └── generate-request-schemas.mjs
+└── examples/
+    ├── walkthrough.sh            # the tutorial as a runnable curl + jq script (stops before approval)
+    └── revamp.http               # requests for VS Code REST Client / JetBrains HTTP Client
 ```
 
-The API at a glance: 71 operations on 65 paths in 15 groups (Health, Auth, Organization, Invitations, Leads, Audits, MVP, Outreach, Discovery, Tracking, Owner check, Lots, Purchases, Interests, Admin), 22 of them public. Every route registered in `apps/api/src/routes` is in the reference, except `GET /metrics` (outside `/api/v1`, scraped by Prometheus, not part of the public API); `npm run docs:check-openapi` in Revamp-dev compares the two.
+The API at a glance: 73 operations on 67 paths in 16 groups (Health, Documentation, Auth, Organization, Invitations, Leads, Audits, MVP, Outreach, Discovery, Tracking, Owner check, Lots, Purchases, Interests, Admin), 23 of them public, and 83 schemas. Every route registered in `apps/api/src/routes` is in the reference, except `GET /metrics` (outside `/api/v1`, scraped by Prometheus, not part of the public API); a test in Revamp-dev's CI fails on a route without an operation or an operation without a route. The running API serves the same document at `GET /api/v1/openapi.json`.
 
 ## Viewing the reference
 
@@ -50,16 +46,18 @@ The API at a glance: 71 operations on 65 paths in 15 groups (Health, Auth, Organ
 
 | What | Source | How the docs stay in step |
 | --- | --- | --- |
-| Request bodies and queries | Zod schemas in `@revamp/validation`, which the API runs on every request | `schemas/requests.yaml` is **generated** from them (`tools/generate-request-schemas.mjs`); never edited by hand |
-| Response shapes | TypeScript interfaces in `@revamp/shared-types` (`ILead`, `IAudit`, `IMvpProject`, …) that the dashboard also compiles against | `components/schemas` in `openapi.yaml` mirror them by name (`Lead` ↔ `ILead`); each schema says which interface it mirrors |
-| Error codes | `API_ERROR_CODES` in `@revamp/shared-types` | The `ApiErrorCode` enum and `guides/errors.md` list the same 91 codes |
-| Routes and guards | `apps/api/src/routes/*.ts`, `routes/index.ts` | Each path was written from its route file; public routes match `route-auth.spec.ts` |
+| The whole specification (REV-178) | `apps/api/src/openapi/` in Revamp-dev: one registry entry per operation (path, security, parameters, request and response schemas, error codes, descriptions, examples) | `npm run docs:openapi` in Revamp-dev builds the document and writes `reference/openapi.yaml`; never edited by hand. The API serves the same document at `GET /api/v1/openapi.json` |
+| Request bodies and queries | Zod schemas in `@revamp/validation`, which the API runs on every request | Converted by zod 4 (`z.toJSONSchema`, target `openapi-3.0`, input side) into `components/schemas` (request schemas keep the Zod name without `Schema`) |
+| Response shapes | Zod wire schemas in `@revamp/validation` (`src/responses/`), each linked at compile time to its `@revamp/shared-types` interface (`ILead` ↔ `LeadWireSchema`), so a changed interface fails the build until the schema follows | Converted the same way into `components/schemas` (`Lead`, `Audit`, `MvpProject`, …) |
+| Error codes | `API_ERROR_CODES` in `@revamp/shared-types` | The `ApiErrorCode` enum is built from it; a CI test fails on a documented code that is not in it; `guides/errors.md` lists the same codes |
+| Routes and guards | `apps/api/src/routes/*.ts`, `routes/index.ts` | CI tests in Revamp-dev: every route has one operation and back, operations with `security: []` are exactly the public routes of `route-auth.spec.ts`, every guarded operation documents a 401 |
+| Examples | The registry entries | A CI test parses every example with its own Zod schema |
 | Prose architecture | `blueprint.md` §5 (Russian, the system design document) | This set is the developer-facing English reference; `blueprint.md` §5 links here |
 
 ### Standards and tools
 
-* **OpenAPI 3.0.3** (not 3.1), because the Zod converter's `openApi3` target and Redoc fully support it.
-* **Redocly CLI** lints with the `recommended` ruleset (`reference/redocly.yaml`; four rules switched off, each with its reason in the file), bundles and builds the static site. The recommended rules also validate every example against its schema.
+* **OpenAPI 3.0.3** (not 3.1), because zod 4's `openapi-3.0` target and Redoc fully support it. Revamp-dev's CI validates the generated document against the official OpenAPI 3.0 JSON schema (`@seriousme/openapi-schema-validator`) and checks that no `nullable` schema lacks a `type`.
+* **Redocly CLI** lints the generated document with the `recommended` ruleset (`reference/redocly.yaml`; four rules switched off, each with its reason in the file), bundles and builds the static site. The recommended rules also validate every example against its schema.
 * **Mermaid** for diagrams, so they live as text next to the prose and render on GitHub.
 * **Keep a Changelog** + **SemVer** for `CHANGELOG.md` and `info.version`.
 
@@ -81,27 +79,19 @@ The API version is in the path (`/api/v1`); the specification version in `info.v
 
 When a ticket changes the API:
 
-1. Update the route and its Zod schema in Revamp-dev.
-2. Regenerate the request schemas. Run `npm run build:packages` in Revamp-dev first; its `node_modules` hold zod 4 and `js-yaml`, so nothing is installed in this repository (do not run `npm i` here: it would leave an untracked `node_modules`):
-   ```bash
-   cd api-docs
-   NODE_PATH=<Revamp-dev>/node_modules node tools/generate-request-schemas.mjs \
-     <Revamp-dev>/packages/validation/dist/index.js schemas/requests.yaml
-   # expect: "40 request schemas written to schemas/requests.yaml"
-   ```
-3. Edit `reference/openapi.yaml` (paths, responses, error codes) and the guide it affects.
+1. Update the route, its Zod request schema and, for a new response shape, its wire schema in `@revamp/validation` (`src/responses/`, linked to the `shared-types` interface) in Revamp-dev.
+2. Add or change the operation in `apps/api/src/openapi/operations/` (path, security, parameters, responses with examples, error codes). Revamp-dev's CI fails until every route has its operation.
+3. Write the document into this repository: in Revamp-dev run `npm run build:packages`, then `npm run docs:openapi` (it writes `../Revamp-docs/api-docs/reference/openapi.yaml`; pass a directory to write elsewhere, for example from a worktree).
 4. Lint, bundle, build:
    ```bash
    cd reference && npx @redocly/cli@1 lint openapi.yaml && npx @redocly/cli@1 bundle openapi.yaml -o openapi.bundled.yaml && npx @redocly/cli@1 build-docs openapi.bundled.yaml -o index.html
    ```
-5. Add a line to `CHANGELOG.md` with the ticket.
-6. In Revamp-dev run `npm run docs:check-openapi` (REV-263; an absolute `REVAMP_OPENAPI_SPEC` in a worktree): it must report no missing and no extra operation. It is a local check, CI does not run it because this repository is not checked out there.
+5. Update the guide the change affects, and add a line to `CHANGELOG.md` with the ticket; raise `OPENAPI_VERSION` in `apps/api/src/openapi/info.ts` to match.
 
 ## Known gaps
 
 | Gap | Impact | Plan |
 | --- | --- | --- |
-| Response schemas are written by hand from the TypeScript interfaces, not generated | A field added to an interface can be missing here until someone updates it | Generate them with `ts-json-schema-generator`, or move responses to Zod |
-| Deep nested audit objects (`standardsChecks`, `designCritique`, `extractedContent`, …) are summarised as open objects | Their inner fields are not in the reference | Their full shape is in `database-expertise.md` §4.2; generating from types would close it |
-| No contract test runs the spec against the live API | Examples are validated against the schemas, not against real responses | Add a Schemathesis or Dredd run to CI |
+| Deep nested audit objects (`standardsChecks`, `designCritique`, `extractedContent`, …) are summarised as open objects | Their inner fields are not in the reference | Their full shape is in `database-expertise.md` §4.2; giving their wire schemas full fields would close it |
+| No contract test runs the spec against the live API | Examples are validated against the schemas, not against real responses | Validate route test responses with the response wire schemas (REV-215) |
 | No hosted docs site or shared sandbox | Readers open `index.html` locally and run the API themselves | Publish `reference/` on GitHub Pages with the production deployment (REV-211) |

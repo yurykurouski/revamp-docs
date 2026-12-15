@@ -187,6 +187,7 @@ The nine `/public/*` routes need no token; the captcha, the view token, the sing
 | `CAPTCHA_NOT_CONFIGURED` | 503 | `POST /public/checks`: the secret (`TURNSTILE_SECRET_KEY`) is missing; `GET /public/captcha`: the site key **or** the secret is missing. The captcha is never skipped. Not retryable until the server is configured | — |
 | `CAPTCHA_UNAVAILABLE` | 503 | `POST /public/checks`: Turnstile could not be reached; try again shortly | — |
 | `CHECKS_UNAVAILABLE` | 503 | Any `/public/*` call: the limit store (Redis) did not answer in 500 ms. The request is refused, not let through; retry shortly | — |
+| `RATE_LIMIT_UNAVAILABLE` | 503 | The store behind the API-wide and `/track` limits (REV-195) is down and a limiter that fails closed refused the request. Those limits fail open today, so it is not returned | — |
 | `OWNER_REQUEST_NOT_FOUND` | 404 | The view token is unknown or the request expired (the same answer for both) | — |
 | `OWNER_ADDRESS_NOT_ALLOWED` | 400 | `POST /public/checks/{viewToken}/confirmations`: the address is neither the one found on the site nor an address at the business domain or a subdomain of it. A free-mail domain never counts as the business domain. Send an address the page offers | — |
 | `OWNER_REQUEST_WRONG_STATE` | 409 | The same call: a confirmation is taken only from `AUDITED` and `CONFIRMATION_SENT`. Reload the request | `{ status }` |
