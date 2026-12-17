@@ -2,6 +2,11 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.15.2] — 2026-12-17
+
+### Removed
+- **`__v` from every response (REV-287).** Mongoose's version key is no longer sent; the API drops it from every JSON response, lean reads included. `Lot` and `PlatformScan` no longer list it. It was documented in 2.15.1 as optional and not to be relied on.
+
 ## [2.15.1] — 2026-12-16
 
 ### Fixed
