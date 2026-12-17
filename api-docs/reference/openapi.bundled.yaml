@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Revamp SaaS API
-  version: 2.15.0
+  version: 2.15.1
   description: |-
     Revamp finds local businesses with dated websites, audits each site in a real browser, has a model design a new
     home page from the site's own content, and sends the owner a personal email with the prototype **only after an
@@ -95,6 +95,7 @@ paths:
               example:
                 status: ok
                 timestamp: '2026-11-22T10:15:00.000Z'
+                release: 3f9c2ab
                 services:
                   api: healthy
                   mongodb: connected
@@ -108,6 +109,7 @@ paths:
               example:
                 status: degraded
                 timestamp: '2026-11-22T10:15:00.000Z'
+                release: 3f9c2ab
                 services:
                   api: healthy
                   mongodb: disconnected
@@ -1855,8 +1857,12 @@ paths:
                     properties:
                       jobId:
                         type: string
+                      params:
+                        type: object
+                        description: The search as it was queued
                     required:
                       - jobId
+                      - params
                 required:
                   - success
                   - data
@@ -1865,6 +1871,11 @@ paths:
                 message: Discovery job queued successfully
                 data:
                   jobId: '128'
+                  params:
+                    provider: osm
+                    niche: dental
+                    location: Vilnius, Lithuania
+                    limit: 20
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -4611,6 +4622,9 @@ components:
         timestamp:
           type: string
           format: date-time
+        release:
+          type: string
+          description: The commit the running image was built from (`RELEASE`, REV-276), or `unknown` when it is not set
         services:
           type: object
           properties:
@@ -4630,6 +4644,7 @@ components:
       required:
         - status
         - timestamp
+        - release
         - services
     Role:
       type: string
@@ -4758,6 +4773,10 @@ components:
       properties:
         _id:
           $ref: '#/components/schemas/ObjectId'
+        id:
+          description: The same value as `_id`; present when the API serializes a document, not a lean read
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
         tenantId:
           $ref: '#/components/schemas/ObjectId'
         businessId:
@@ -4928,6 +4947,10 @@ components:
       properties:
         _id:
           $ref: '#/components/schemas/ObjectId'
+        id:
+          description: The same value as `_id`; present when the API serializes a document, not a lean read
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
         tenantId:
           $ref: '#/components/schemas/ObjectId'
         businessId:
@@ -5255,6 +5278,10 @@ components:
       properties:
         _id:
           $ref: '#/components/schemas/ObjectId'
+        id:
+          description: The same value as `_id`; present when the API serializes a document, not a lean read
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
         leadId:
           description: Absent on a platform audit (REV-232)
           allOf:
@@ -5307,11 +5334,19 @@ components:
           type: object
           properties:
             desktopOriginal:
-              type: string
-              format: uri
+              anyOf:
+                - type: string
+                  format: uri
+                - type: string
+                  enum:
+                    - ''
             mobileOriginal:
-              type: string
-              format: uri
+              anyOf:
+                - type: string
+                  format: uri
+                - type: string
+                  enum:
+                    - ''
             desktopFull:
               type: string
               format: uri
@@ -5340,6 +5375,9 @@ components:
         createdAt:
           type: string
           format: date-time
+        updatedAt:
+          type: string
+          format: date-time
         completedAt:
           type: string
           format: date-time
@@ -5347,6 +5385,7 @@ components:
         - _id
         - status
         - createdAt
+        - updatedAt
       description: |-
         `IAudit` in `@revamp/shared-types`. Every number is measured by code (Playwright, axe-core, in-page web vitals);
         a measurement that failed is **absent** and listed in `measurementErrors`, never replaced by a stand-in value.
@@ -5424,6 +5463,10 @@ components:
       properties:
         _id:
           $ref: '#/components/schemas/ObjectId'
+        id:
+          description: The same value as `_id`; present when the API serializes a document, not a lean read
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
         tenantId:
           $ref: '#/components/schemas/ObjectId'
         leadId:
@@ -5724,6 +5767,9 @@ components:
         city:
           type: string
           maxLength: 100
+        cityKey:
+          type: string
+          description: The city as the scans compare it (lower case, no accents); one live scan per niche and key
         trigger:
           type: string
           enum:
@@ -5766,6 +5812,10 @@ components:
             - audited
             - skipped
             - lots
+        requestedBy:
+          description: The admin who asked for an `admin` scan
+          allOf:
+            - $ref: '#/components/schemas/ObjectId'
         error:
           type: string
           maxLength: 500
@@ -5781,10 +5831,14 @@ components:
         updatedAt:
           type: string
           format: date-time
+        __v:
+          type: integer
+          description: Mongoose version key (an implementation detail; do not rely on it)
       required:
         - _id
         - niche
         - city
+        - cityKey
         - trigger
         - status
         - counts
@@ -5926,6 +5980,9 @@ components:
         updatedAt:
           type: string
           format: date-time
+        __v:
+          type: integer
+          description: Mongoose version key (an implementation detail; do not rely on it)
       required:
         - _id
         - businessId
@@ -6189,7 +6246,8 @@ components:
           maximum: 1
           description: Purchases priced above their realized value
         overpaymentCents:
-          type: integer
+          type: number
+          description: 'The mean overpayment of the purchases priced above their value, in minor units: a fraction of a cent is possible'
         meanSurplusCents:
           type: number
         capBoundShare:

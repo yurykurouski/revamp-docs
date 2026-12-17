@@ -58,6 +58,7 @@ The API at a glance: 73 operations on 67 paths in 16 groups (Health, Documentati
 
 * **OpenAPI 3.0.3** (not 3.1), because zod 4's `openapi-3.0` target and Redoc fully support it. Revamp-dev's CI validates the generated document against the official OpenAPI 3.0 JSON schema (`@seriousme/openapi-schema-validator`) and checks that no `nullable` schema lacks a `type`.
 * **Redocly CLI** lints the generated document with the `recommended` ruleset (`reference/redocly.yaml`; four rules switched off, each with its reason in the file), bundles and builds the static site. The recommended rules also validate every example against its schema.
+* **Contract test (REV-215).** `apps/api/src/openapi/__tests__/contract.spec.ts` in Revamp-dev runs the real app on an in-memory database with the demo data, calls all 73 operations and checks every response against this document with ajv: the status must be documented, the body must match its schema, and a field the document does not name fails the run. A new operation without a contract call fails CI.
 * **Mermaid** for diagrams, so they live as text next to the prose and render on GitHub.
 * **Keep a Changelog** + **SemVer** for `CHANGELOG.md` and `info.version`.
 
@@ -93,5 +94,4 @@ When a ticket changes the API:
 | Gap | Impact | Plan |
 | --- | --- | --- |
 | Deep nested audit objects (`standardsChecks`, `designCritique`, `extractedContent`, …) are summarised as open objects | Their inner fields are not in the reference | Their full shape is in `database-expertise.md` §4.2; giving their wire schemas full fields would close it |
-| No contract test runs the spec against the live API | Examples are validated against the schemas, not against real responses | Validate route test responses with the response wire schemas (REV-215) |
 | No hosted docs site or shared sandbox | Readers open `index.html` locally and run the API themselves | Publish `reference/` on GitHub Pages with the production deployment (REV-211) |

@@ -2,6 +2,18 @@
 
 Changes to the public surface of `/api/v1`, newest first, with the Linear ticket that made each one. The format follows [Keep a Changelog](https://keepachangelog.com/); the specification version (`info.version` in `reference/openapi.yaml`) follows [SemVer](https://semver.org/). Releases before 1.0.0 were not versioned; their entries are grouped by date.
 
+## [2.15.1] — 2026-12-16
+
+### Fixed
+- **Response schemas now match what the API sends (REV-215).** The new contract test compares real responses with this document and found fields and values the schemas did not describe. No response of the API changed; only the document:
+  - `GET /health`: `release`.
+  - `Lead`, `Audit`, `MvpProject`: `id`, the same value as `_id`, present when the API serializes a document (optional).
+  - `Audit`: `updatedAt` (required); `screenshotUrls.desktopOriginal` and `mobileOriginal` may be an empty string until a screenshot exists.
+  - `PlatformScan`: `cityKey` and `requestedBy`.
+  - `POST /discovery`: `data.params`, the search as it was queued.
+  - `Lot` and `PlatformScan`: `__v`, Mongoose's version key (optional; do not rely on it).
+  - Purchase simulation: `overpaymentCents` is a number, not an integer (a mean over the runs).
+
 ## [2.15.0] — 2026-12-15
 
 ### Added
