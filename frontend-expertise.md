@@ -177,7 +177,7 @@ flowchart LR
 | --- | --- |
 | Контролируемые формы | `AddLeadModal`, `AuthPage` (вход, регистрация), `InvitePage`, `DiscoveryDrawer`, `EmailDraftEditor`, `MvpEditPrompt`, `TeamPage` (приглашение) |
 | Валидация форм | Те же Zod-схемы, что у API, из `@revamp/validation` (например, `QuickAddLeadSchema.safeParse` в `AddLeadModal`); ошибка показывается в `Alert` у формы. Контраст цветов MVP проверяется на лету (`MVP_MIN_CONTRAST`) |
-| Таблицы и списки | `LeadsDataGrid` (MUI X DataGrid: сортировка, пагинация), `KanbanBoard` (колонки по стадиям), список очереди ревью, список кандидатов Discovery, список участников |
+| Таблицы и списки | `LeadsDataGrid` (MUI X DataGrid: сортировка, пагинация; ширины колонок `LEADS_GRID_WIDTHS` вместе с минимумом названия помещаются в окно 1440 px, поэтому колонка действий не обрезается, REV-252; короткие подписи чипов на ru/be/pl/lt — REV-290), `KanbanBoard` (колонки по стадиям), список очереди ревью, список кандидатов Discovery, список участников |
 | Фильтр, поиск, сортировка | Поиск в `TopBar`, быстрые фильтры по статусу и диапазону оценки (`useLeadFilterStore`, `utils/reviewQueue.ts`), сортировка колонок таблицы, фильтр сложности сайта |
 
 ## 8. Ошибки и состояния загрузки
