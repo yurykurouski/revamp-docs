@@ -20,8 +20,8 @@
 | 8 | Бизнес-логика `audit`, `mvp`, `outreach` живет прямо в файлах маршрутов | Низкое | M | [REV-64](https://linear.app/revamp-proect/issue/REV-64) |
 | 9 | `PATCH /mvp/:id/tokens` отвечает 200 для несуществующего MVP | Низкое | S | [REV-65](https://linear.app/revamp-proect/issue/REV-65) |
 | 10 | Клиент дашборда заново объявляет DTO, читает устаревшие поля, генерирует случайный id | Низкое | M | [REV-67](https://linear.app/revamp-proect/issue/REV-67) |
-| 11 | Две разошедшиеся копии `findGenerationAudit` (REV-55) | Низкое | S | [REV-68](https://linear.app/revamp-proect/issue/REV-68) |
-| 12 | `ai-gen-queue` объявлена в API и воркерах с разными ретраями | Низкое | S | [REV-70](https://linear.app/revamp-proect/issue/REV-70) |
+| 11 | Две разошедшиеся копии `findGenerationAudit` (REV-55) | Низкое | S | **Исправлено в [REV-68](https://linear.app/revamp-proect/issue/REV-68)** (одно правило `findGenerationAuditForLead` в `@revamp/db`; API лишь находит лид в области студии) |
+| 12 | `ai-gen-queue` объявлена в API и воркерах с разными ретраями | Низкое | S | **Исправлено в [REV-70](https://linear.app/revamp-proect/issue/REV-70)** (`QUEUE_JOB_OPTIONS` в `@revamp/shared-types`) |
 | 13 | Нет компонентных тестов основных экранов дашборда | Низкое | L | [REV-69](https://linear.app/revamp-proect/issue/REV-69) |
 
 Порядок работ: сначала REV-59, REV-60, REV-61 (HITL и отсутствие выдуманных результатов), затем REV-62 и REV-63 (они меняют контракты, от которых зависит REV-64), остальное — по мере возможности. Уже известные нестабильные тесты: REV-42, REV-57.
@@ -44,8 +44,8 @@
 
 ## 4. Дублирование типов и логики
 
-* **Исправлено:** модели `Lead`, `Audit`, `MvpProject`, `EmailCampaign`, `AnalyticsEvent` (≈ 640 строк × 2) и `QUEUE_NAMES`.
-* **Осталось:** `findGenerationAudit` (REV-68), объявления очередей (REV-70), подключение Redis (`queues/connection.ts` в обоих приложениях совпадает, но зависит от env каждого приложения — оставлено как есть), списки статусов (REV-62). DTO в клиенте дашборда исправлены в REV-67: типы ответов — `Serialized<T>` от сущностей `@revamp/shared-types`.
+* **Исправлено:** модели `Lead`, `Audit`, `MvpProject`, `EmailCampaign`, `AnalyticsEvent` (≈ 640 строк × 2) и `QUEUE_NAMES`; правило выбора аудита для генерации `findGenerationAudit` (REV-68: `@revamp/db`); параметры заданий очередей (REV-70: `QUEUE_JOB_OPTIONS`).
+* **Осталось:** подключение Redis (`queues/connection.ts` в обоих приложениях совпадает, но зависит от env каждого приложения — оставлено как есть), списки статусов (REV-62). DTO в клиенте дашборда исправлены в REV-67: типы ответов — `Serialized<T>` от сущностей `@revamp/shared-types`.
 
 ## 5. Покрытие Zod
 
