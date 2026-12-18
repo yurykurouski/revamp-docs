@@ -8,7 +8,7 @@
 
 | Артефакт | Файл | Назначение |
 | --- | --- | --- |
-| Dockerfile API | `apps/api/Dockerfile` | Multi-stage, `node:22-alpine`, `npm prune --production`, `USER node`, `HEALTHCHECK` |
+| Dockerfile API | `apps/api/Dockerfile` | Multi-stage, финальный слой `node:22.24.0-alpine` без npm, `apk upgrade` при сборке (REV-291: исправления Alpine, которых ещё нет в образе Node, например BusyBox CVE-2026-124747), `npm prune --omit=dev`, `USER node`, `HEALTHCHECK` |
 | Dockerfile workers | `apps/workers/Dockerfile` | Multi-stage, финальный слой `node:22.24.0-bookworm-slim` + headless-shell Chromium установленного Playwright, без npm, `apt-get upgrade` при сборке (REV-267) |
 | Dockerfile dashboard | `apps/dashboard/Dockerfile` | Сборка Vite, раздача `nginxinc/nginx-unprivileged:1.30.6-alpine` с `apk upgrade` при сборке (REV-267; non-root, порт 8080), `HEALTHCHECK` |
 | Compose для разработки | `docker-compose.yml` | MongoDB 7.0 (replica set, ключ в томе), Redis 7.2, MinIO + `minio-init`; тома, healthcheck, `restart` |
