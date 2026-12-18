@@ -60,6 +60,8 @@ tags:
     description: The model-designed prototype page, its changes and versions
   - name: Outreach
     description: Human-in-the-Loop approval gate and test sends
+  - name: Analytics
+    description: The studio's lead funnel, email opens and clicks, and mean audit score
   - name: Discovery
     description: Finding local businesses on OpenStreetMap or Google Places
   - name: Tracking
@@ -1597,6 +1599,94 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /outreach/{id}/draft:
+    put:
+      tags:
+        - Outreach
+      operationId: putOutreachDraft
+      summary: Save the operator's outreach draft on the lead
+      description: |-
+        Stores the draft as the editor holds it: `subject`, `preheader` and `body` as template text with its
+        `{{variables}}`, not rendered (REV-196). Empty strings are allowed because a draft may be unfinished; approval
+        keeps its own rules. Allowed only while the lead awaits approval (`NEEDS_APPROVAL`); the write is filtered on
+        that status. It changes nothing else: not the lead status, not the campaign, no queue, and nothing is sent.
+        The lead carries the draft as `outreachDraft`.
+      parameters:
+        - $ref: "#/components/parameters/ObjectIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subject:
+                  type: string
+                  maxLength: 300
+                preheader:
+                  type: string
+                  maxLength: 300
+                body:
+                  type: string
+                  maxLength: 20000
+              required:
+                - subject
+                - body
+              additionalProperties: false
+            example:
+              subject: A new home page for Smile Dental Clinic
+              preheader: We rebuilt your page from your own content
+              body: |-
+                Hello,
+
+                We built a prototype of your updated website:
+                {{demoUrl}}
+
+                Best regards
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    type: object
+                    properties:
+                      leadId:
+                        $ref: "#/components/schemas/ObjectId"
+                      savedAt:
+                        type: string
+                        format: date-time
+                    required:
+                      - leadId
+                      - savedAt
+                required:
+                  - success
+                  - data
+        "400":
+          description: "`INVALID_ID` or `VALIDATION_ERROR`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/LeadNotFound"
+        "409":
+          description: "`LEAD_NOT_AWAITING_APPROVAL`: the lead is not in `NEEDS_APPROVAL`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /outreach/{id}/approve:
     post:
       tags:
@@ -1854,6 +1944,108 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /analytics/overview:
+    get:
+      tags:
+        - Analytics
+      operationId: getAnalyticsOverview
+      summary: The studio's lead funnel, email opens and clicks, and mean audit score
+      description: |-
+        Read only, for every role, and only the caller's own studio's records. `leads.byStatus` has every status, 0 when
+        no lead has it. `emails.sent` counts simulated sends (REV-221: recorded in the outbox, nothing is delivered);
+        `openRate` and `clickRate` are `opened / sent` and `clicked / sent` as 0..1 and are 0 while `sent` is 0, so the
+        client shows "no data" instead of 0 %. `score.average` is the mean of the numeric `totalScore` of the studio's
+        leads, to one decimal, 0 while `scoredLeads` is 0. All numbers are computed in code from stored records, never
+        by a model.
+      responses:
+        "200":
+          description: The overview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    type: object
+                    properties:
+                      leads:
+                        type: object
+                        properties:
+                          total:
+                            type: integer
+                          byStatus:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                            required:
+                              - QUEUED
+                              - AUDITING
+                              - AUDIT_FAILED
+                              - AUDITED
+                              - GENERATING
+                              - NEEDS_APPROVAL
+                              - SCHEDULED
+                              - SENT
+                              - OPENED
+                              - CLICKED
+                              - ENGAGED
+                              - REJECTED
+                              - UNSUBSCRIBED
+                            description: Count per status; every status is present, 0 when no lead has it
+                        required:
+                          - total
+                          - byStatus
+                      emails:
+                        type: object
+                        properties:
+                          sent:
+                            type: integer
+                            description: Simulated sends recorded in the outbox (REV-221), not deliveries
+                          opened:
+                            type: integer
+                          clicked:
+                            type: integer
+                          openRate:
+                            type: number
+                            minimum: 0
+                            maximum: 1
+                            description: opened / sent; 0 while sent is 0
+                          clickRate:
+                            type: number
+                            minimum: 0
+                            maximum: 1
+                            description: clicked / sent; 0 while sent is 0
+                        required:
+                          - sent
+                          - opened
+                          - clicked
+                          - openRate
+                          - clickRate
+                      score:
+                        type: object
+                        properties:
+                          scoredLeads:
+                            type: integer
+                          average:
+                            type: number
+                            minimum: 0
+                            description: Mean audit score of the scored leads, 1 decimal; 0 while none
+                        required:
+                          - scoredLeads
+                          - average
+                    required:
+                      - leads
+                      - emails
+                      - score
+                required:
+                  - success
+                  - data
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
   /discovery:
     post:
       tags:
@@ -5108,6 +5300,26 @@ components:
             - message
             - at
           description: Why the email worker stopped a send and returned the lead to review (REV-226); cleared by the next approval
+        outreachDraft:
+          type: object
+          properties:
+            subject:
+              type: string
+              maxLength: 300
+            preheader:
+              type: string
+              maxLength: 300
+            body:
+              type: string
+              maxLength: 20000
+            savedAt:
+              type: string
+              format: date-time
+          required:
+            - subject
+            - body
+            - savedAt
+          description: "The operator's saved outreach draft: template text with `{{variables}}`, not rendered (REV-196)"
         siteComplexity:
           type: string
           enum:
@@ -5283,6 +5495,26 @@ components:
             - message
             - at
           description: Why the email worker stopped a send and returned the lead to review (REV-226); cleared by the next approval
+        outreachDraft:
+          type: object
+          properties:
+            subject:
+              type: string
+              maxLength: 300
+            preheader:
+              type: string
+              maxLength: 300
+            body:
+              type: string
+              maxLength: 20000
+            savedAt:
+              type: string
+              format: date-time
+          required:
+            - subject
+            - body
+            - savedAt
+          description: "The operator's saved outreach draft: template text with `{{variables}}`, not rendered (REV-196)"
         siteComplexity:
           type: string
           enum:
