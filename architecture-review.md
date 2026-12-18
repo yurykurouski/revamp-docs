@@ -38,7 +38,7 @@
 
 ## 3. Границы модулей и слои
 
-* **API.** Слои routes → controllers → services → models соблюдены только для `/leads` и `/discovery`. В `audit.routes.ts`, `mvp.routes.ts`, `outreach.routes.ts` маршруты сами читают модели, меняют статус и ставят задачи → REV-64. `AppError` + `errorHandler` централизованы, но маршруты outreach формируют ответы об ошибках сами → REV-63.
+* **API.** Слои routes → controllers → services → models соблюдены только для `/leads` и `/discovery`. В `audit.routes.ts`, `mvp.routes.ts`, `outreach.routes.ts` маршруты сами читают модели, меняют статус и ставят задачи → REV-64 (сделано 2026-12-18: `AuditService`, `MvpService`, `OutreachService` и их контроллеры). `AppError` + `errorHandler` централизованы, но маршруты outreach формируют ответы об ошибках сами → REV-63.
 * **Воркеры.** Хорошее разделение: `workers/*.worker.ts` оркеструют, `services/*` содержат логику (браузер, извлечение, LLM, хранилище, шаблоны). Обработка финального сбоя вынесена в `audit-failure.ts` и `generation-failure.ts`.
 * **Общие пакеты.** `shared-types` (интерфейсы, каталоги, константы) и `validation` (Zod, чистые функции идентичности лида, режим генерации) разделены правильно. Новый пакет `@revamp/db` добавляет третий уровень — схемы Mongoose для обоих серверных приложений; дашборд от него не зависит.
 

@@ -696,7 +696,7 @@ erDiagram
 | `mvpprojects` | `leadId_1` | TrackingService: scope.mvps.findOne({ leadId }) (tracking.service.ts) | 1 | 1 | 1 | нет |
 | `mvpprojects` | `previewSlug_1` | bySecret.mvpBySlug: MvpProject.findOne({ previewSlug }) (tenant-scope.ts) | 1 | 1 | 1 | нет |
 | `mvpprojects` | `tenantId_1` | migrateTenants: MvpProject.countDocuments(missing) (tenant-migration.ts, run by hand) | 0 | 1 | 0 | нет |
-| `emailcampaigns` | `leadId_1` | outreach route: req.tenant.campaigns.findOne({ leadId }) (outreach.routes.ts) | 1 | 1 | 1 | нет |
+| `emailcampaigns` | `leadId_1` | outreach service: scope.campaigns.findOne({ leadId }) (outreach.service.ts) | 1 | 1 | 1 | нет |
 | `emailcampaigns` | `trackingToken_1` | bySecret.campaignByToken: EmailCampaign.findOne({ trackingToken }) (tenant-scope.ts) | 1 | 1 | 1 | нет |
 | `emailcampaigns` | `tenantId_1` | migrateTenants: EmailCampaign.countDocuments(missing) (tenant-migration.ts, run by hand) | 0 | 1 | 0 | нет |
 | `analyticsevents` | `tenantId_1` | migrateTenants: AnalyticsEvent.countDocuments(missing) (tenant-migration.ts, run by hand) | 0 | 1 | 0 | нет |
