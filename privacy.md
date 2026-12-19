@@ -31,7 +31,7 @@ This file is the working layer behind them: the data inventory, the retention sc
 | `interests`, `lots`, `contactrights`, `rightrefunds` | niche and city of interest, prices, rights | studios | studio | market | contract | with the account | none | no |
 | `lotreservations`, `ledgerentries` | Stripe ids, amounts, statuses (no card data) | studio users | Stripe | payments | contract, legal obligation (Art. 6(1)(c)) | 5 years from the end of the financial year | none | no |
 | Logs | request logs (token segments redacted), worker lines | all | runtime | security | legitimate interest | see the retention table | rotation, Loki compactor | yes (see section 4) |
-| Backups | MongoDB dump and MinIO archive, daily 03:15 | all | `deploy/backup.sh` | recovery | legitimate interest | newest 7 | the script keeps 7 | yes; no copy outside the server |
+| Backups | MongoDB dump and MinIO archive, daily 03:15 | all | `deploy/backup.sh` | recovery | legitimate interest | newest 7 | the script keeps 7 | yes; no copy outside the server (decision of REV-299); `deploy/restore.sh` applies erasures, suppressions and opt-outs made after the backup again |
 
 ## 3. Roles
 
@@ -58,7 +58,7 @@ Not joint controllers (Art. 26): the studio does not decide the purposes or mean
 | Container logs (production) | json-file driver, 5 files of 20 MB per container (`docker-compose.prod.yml`) | enforced |
 | Loki (monitoring profile, `deploy/loki/loki.yml`) | `retention_period: 72h`, compactor deletes older chunks | enforced; the profile is optional and is not in the production compose |
 | Prometheus (monitoring profile) | no `--storage.tsdb.retention.time` flag, so the Prometheus default of 15 days; metrics carry bounded route labels, no personal data | enforced by default |
-| Backups | daily at 03:15, newest 7 of each kind (`BACKUP_KEEP`) | enforced; deleted data stays in a backup for up to 7 days |
+| Backups | daily at 03:15, newest 7 of each kind (`BACKUP_KEEP`), then overwritten | enforced; deleted data stays in a backup for up to 7 days, and a restore re-applies later erasures and opt-outs (REV-299); stated in the notice and DPA Annex II |
 
 ## 5. Opt-out and consent withdrawal process
 
@@ -107,8 +107,8 @@ Re-checked in code on 2026-12-19. Follow-up ticket numbers are added after the m
 4. **No erase or anonymise a lead, and no export.** Done (REV-295): the admin Privacy tab and `@revamp/db` `privacy` module (lookup, export, erase), logged in `privacyrequests`.
 5. **`revamp_read` sees contacts unmasked.** Still true (database-expertise section 11); keep.
 6. **No country rule in code** (section 6): approval does not check the recipient's country or legal form. Ticket: gate approval on the e-marketing rule.
-7. **Studio users cannot be deleted** (no function).
-8. **Backups** stay on the same server; a copy outside the server is a separate step.
+7. **Studio users cannot be deleted.** Done (REV-295): erase anonymises the account (`erased-<id>@invalid.local`, memberships removed, sign-in refused) and keeps its records.
+8. **Backups.** Done (REV-299): retention stated in the notice (1.2) and DPA Annex II; `deploy/restore.sh` takes a safety backup, restores, then runs `privacy-reapply` so erasures, suppressions and opt-outs made after the backup are applied again. No off-server copy, on purpose: it needs an account and key handling not chosen yet; losing the server loses the backups (an encrypted `restic` copy is a possible later ticket).
 9. **Translations** of the consent text v3 and the legal documents need native and legal review.
 10. Transfer safeguards (DPF or SCC) of Anthropic, OpenAI, Google, Cloudflare and Stripe are stated as "to be confirmed", not verified.
 
