@@ -345,4 +345,6 @@ flowchart LR
 1. ~~Один-два e2e-сценария на Playwright (пункт 22)~~ — закрыто в [REV-213](https://linear.app/revamp-proect/issue/REV-213/dashboard-browser-e2e-tests-with-playwright-for-sign-in-and-lead) (15.12.2026).
 2. ~~Проверка мобильного вида на 375 px со скриншотами (пункт 14)~~ — закрыто в [REV-214](https://linear.app/revamp-proect/issue/REV-214/dashboard-check-and-fix-the-mobile-layout-at-375-px-on-every-page) (15.12.2026).
 
+Пользовательские сценарии студии и владельца бизнеса, вайрфреймы экранов покупки и списка лотов (v2) и протокол юзабилити-теста вынесены в [`ux-expertise.md`](./ux-expertise.md).
+
 Для максимальной оценки направление 4 (UI/UX) закрыто. Направление 3 (Performance) продвинуто REV-248: сначала замер, затем lazy loading страниц и предзагрузка, цифры до и после приведены в §11. Следующие шаги — разделение словарей и `React.memo` там, где профилирование покажет лишние перерисовки.
