@@ -13,20 +13,20 @@ This file is the working layer behind them: the data inventory, the retention sc
 
 ## 2. Data inventory
 
-"Enforced" means the code deletes or stops using the data by itself. No collection has a TTL index today (checked in `packages/db`), so deletion is manual unless said otherwise.
+"Enforced" means the code deletes or stops using the data by itself. Since REV-294 three collections have TTL indexes (`analyticsevents` 365 days, `platformemails` 90 days, `privacyrequests` 3 years) and a daily `retention-sweep` worker job erases unconfirmed owner requests, ended consents and inactive leads through the REV-295 erase functions.
 
 | Store | Data | Subjects | Source | Purpose | Lawful basis | Retention (proposed) | Deletion mechanism | Enforced in code? |
 |---|---|---|---|---|---|---|---|---|
-| `leads` | business name, `contactEmail`, `contactPhone`, `phoneE164`, `ownerName`, address, site URL | business contacts, sole traders | public sites, OSM, Google Places, operator input | prospecting | legitimate interest (Art. 6(1)(f)) plus national e-marketing rules | while the studio keeps it, at most 24 months after last activity | none; opt-out sets `UNSUBSCRIBED` (terminal) and ends the right | no: follow-up ticket (TTL / sweep); opt-out stop is enforced |
-| `audits` | `extractedContacts`, site content, screenshots (S3), measurements | same | crawl of the public site by deterministic code | audit, prototype | same | with the lead | none | no |
-| `mvpprojects` | generated page (placeholders only), files in `revamp-demos` | same | generated | prototype | same | with the lead | none | no |
-| `emailcampaigns` | `recipientEmail`, draft, simulated outbox | recipients | lead | outreach (delivery is simulated, REV-221) | same | with the lead | none | no |
-| `analyticsevents` | `ipHash` (HMAC-SHA-256 of the IP with a key derived from `JWT_SECRET`, 32 hex; REV-296), raw `userAgent`, event type, time | recipients | pixel and links | measuring opens and clicks | legitimate interest | 12 months | none | no: follow-up ticket (TTL) |
+| `leads` | business name, `contactEmail`, `contactPhone`, `phoneE164`, `ownerName`, address, site URL | business contacts, sole traders | public sites, OSM, Google Places, operator input | prospecting | legitimate interest (Art. 6(1)(f)) plus national e-marketing rules | while the studio keeps it, at most 24 months after last activity | daily `retention-sweep` (REV-294), admin erase (REV-295) | yes (REV-294) |
+| `audits` | `extractedContacts`, site content, screenshots (S3), measurements | same | crawl of the public site by deterministic code | audit, prototype | same | with the lead | daily `retention-sweep` (REV-294), admin erase (REV-295) | yes (REV-294) |
+| `mvpprojects` | generated page (placeholders only), files in `revamp-demos` | same | generated | prototype | same | with the lead | daily `retention-sweep` (REV-294), admin erase (REV-295) | yes (REV-294) |
+| `emailcampaigns` | `recipientEmail`, draft, simulated outbox | recipients | lead | outreach (delivery is simulated, REV-221) | same | with the lead | daily `retention-sweep` (REV-294), admin erase (REV-295) | yes (REV-294) |
+| `analyticsevents` | `ipHash` (HMAC-SHA-256 of the IP with a key derived from `JWT_SECRET`, 32 hex; REV-296), raw `userAgent`, event type, time | recipients | pixel and links | measuring opens and clicks | legitimate interest | 12 months | TTL index on `timestamp` | yes (REV-294) |
 | `businesses` | domain, niche, city, `optedOutAt` | businesses | public | shared registry | legitimate interest, legal obligation (opt-out) | while needed; opt-out entry indefinitely | none | opt-out is enforced for every studio |
 | `suppressedaddresses` | SHA-256 of the opted-out address (no plain address) | recipients | unsubscribe click | keep an opt-out | legal obligation, legitimate interest | indefinitely | lifted only by the owner's later consent | yes (consent lifts it, nothing else) |
-| `privacyrequests` | HMAC of the subject (never the address or domain), actor user id, kind, counts and ids, storage failures | data subjects, platform admins | admin Privacy tab (REV-295) | record of data-subject requests | legal obligation (Art. 5(2) accountability) | not set yet (proposal: 3 years) | none | no |
-| `ownerrequests` | domain, city, `requesterIpHash` (HMAC), `confirmation.email`, token hashes, `consent` (text, version, language, time, HMAC of IP), prototype | owners | the public check | owner request, consent | consent (Art. 6(1)(a)); security: legitimate interest | unconfirmed: link expiry plus 30 days; consent: while active plus 3 years | status `EXPIRED` after `expiresAt`; hourly sweep deletes prototype files of `EXPIRED` and `WITHDRAWN` requests; the document itself is kept | partly: status and files yes, record deletion no |
-| `platformemails` | simulated confirmation emails (address, links) | owners | platform | confirmation | consent / contract | with the request | none | no |
+| `privacyrequests` | HMAC of the subject (never the address or domain), actor user id, kind, counts and ids, storage failures | data subjects, platform admins | admin Privacy tab (REV-295) | record of data-subject requests | legal obligation (Art. 5(2) accountability) | 3 years | TTL index on `createdAt` | yes (REV-294) |
+| `ownerrequests` | domain, city, `requesterIpHash` (HMAC), `confirmation.email`, token hashes, `consent` (text, version, language, time, HMAC of IP), prototype | owners | the public check | owner request, consent | consent (Art. 6(1)(a)); security: legitimate interest | unconfirmed: link expiry plus 30 days; consent: while active plus 3 years | daily `retention-sweep` (REV-294), admin erase (REV-295) | yes (REV-294) |
+| `platformemails` | simulated confirmation emails (address, links) | owners | platform | confirmation | consent / contract | 90 days | TTL index on `createdAt` | yes (REV-294) |
 | `users`, `memberships`, `invitations`, `organizations` | email, name, scrypt hash, role, invitation token hash and address, studio name and sender | studio users | sign-up | accounts | contract (Art. 6(1)(b)) | until deletion, then 30 days | none | invitations expire after 7 days (status only); no account deletion |
 | `interests`, `lots`, `contactrights`, `rightrefunds` | niche and city of interest, prices, rights | studios | studio | market | contract | with the account | none | no |
 | `lotreservations`, `ledgerentries` | Stripe ids, amounts, statuses (no card data) | studio users | Stripe | payments | contract, legal obligation (Art. 6(1)(c)) | 5 years from the end of the financial year | none | no |
@@ -47,13 +47,13 @@ Not joint controllers (Art. 26): the studio does not decide the purposes or mean
 
 | Data | Period | Status |
 |---|---|---|
-| Lead contacts and audits of a studio | while kept, at most 24 months after last activity; unusable at once after opt-out | planned (opt-out part enforced) |
-| Tracking events | 12 months | planned |
-| Owner request never confirmed | until the link expires (`OWNER_CONFIRMATION_HOURS`, 24 h) plus 30 days | planned (the status expires, the record stays) |
-| Consent record | while active, then 3 years after withdrawal or end | planned |
+| Lead contacts and audits of a studio | while kept, at most 24 months after last activity (latest of the lead, its campaign and its newest event); unusable at once after opt-out | enforced (REV-294: daily `retention-sweep`, `RETENTION_LEAD_INACTIVE_MONTHS`; skips `demo-seed`; a lead a right or lot depends on stays without personal data) |
+| Tracking events | 12 months | enforced (REV-294: TTL index on `analyticsevents.timestamp`) |
+| Owner request never confirmed | until the link expires (`OWNER_CONFIRMATION_HOURS`, 24 h) plus 30 days | enforced (REV-294: daily sweep, `RETENTION_UNCONFIRMED_REQUEST_DAYS`) |
+| Consent record | while active, then 3 years after withdrawal or end (end of the linked right, else the consent time) | enforced (REV-294: daily sweep, `RETENTION_CONSENT_YEARS`) |
 | Suppression / opt-out entry | indefinitely, hash only | enforced (nothing deletes it) |
 | Studio user account | until deletion, then 30 days | planned (no deletion function) |
-| Payment and ledger records | 5 years from the end of the financial year | planned |
+| Payment and ledger records | 5 years from the end of the financial year | kept: no sweep, erase or TTL touches them (REV-294, REV-295); deletion after 5 years is not automated |
 | Owner prototype | until withdrawal or expiry | enforced (hourly sweep `sweepOwnerPreviews`) |
 | Container logs (production) | json-file driver, 5 files of 20 MB per container (`docker-compose.prod.yml`) | enforced |
 | Loki (monitoring profile, `deploy/loki/loki.yml`) | `retention_period: 72h`, compactor deletes older chunks | enforced; the profile is optional and is not in the production compose |
@@ -103,7 +103,7 @@ Re-checked in code on 2026-12-19. Follow-up ticket numbers are added after the m
 
 1. **`IP_SALT` default.** Done (REV-296): tracking IPs are HMACs keyed from `JWT_SECRET` under their own label (`apps/api/src/services/ip-hash.ts`); no code default, no `IP_SALT`. Events stored before keep their old hashes.
 2. **Recipient address in worker logs.** Done (REV-297): every address in a log goes through `maskEmail` (`@revamp/db`, `j***@example.com`), and `scripts/__tests__/log-guard.spec.ts` fails on an unmasked one in the API, the workers or `packages/db`.
-3. **No TTL on `analyticsevents`**, and no TTL or sweep on any other collection (section 2). Ticket: TTL / sweep for the retention schedule.
+3. **No TTL or sweep.** Done (REV-294): TTL indexes on `analyticsevents`, `platformemails` and `privacyrequests`, and a daily `retention-sweep` for unconfirmed requests, ended consents and inactive leads (Privacy Notice 1.3).
 4. **No erase or anonymise a lead, and no export.** Done (REV-295): the admin Privacy tab and `@revamp/db` `privacy` module (lookup, export, erase), logged in `privacyrequests`.
 5. **`revamp_read` sees contacts unmasked.** Still true (database-expertise section 11); keep.
 6. **No country rule in code** (section 6): approval does not check the recipient's country or legal form. Ticket: gate approval on the e-marketing rule.
