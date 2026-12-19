@@ -1,6 +1,6 @@
 # Privacy and data protection: working document (REV-176)
 
-Internal working document. It is not legal advice and has not been reviewed by a lawyer; every point marked "not confirmed" must be checked, and the whole of it reviewed with a lawyer before a real launch. Placeholders only: `[Operator legal name]`, `[Operator address]`, `[privacy contact email]`.
+Internal working document. Reviewed with the operator's lawyer and native speakers on 2026-12-19 (REV-300): the Privacy Notice, the DPA and consent text v3 were approved as they are, and the points of section 6 and the transfer safeguards were confirmed. Placeholders stay until a real launch: `[Operator legal name]`, `[Operator address]`, `[privacy contact email]`.
 
 ## 1. Purpose and public documents
 
@@ -69,7 +69,7 @@ Not joint controllers (Art. 26): the studio does not decide the purposes or mean
 
 ## 6. Marketing email rules: Poland and Lithuania
 
-Not legal advice; to review with a lawyer before launch. Sources and what each says; anything I could not read on the official site is marked "not confirmed".
+Confirmed by the operator's lawyer on 2026-12-19 (REV-300). Poland art. 398 was also read in the official Sejm text (api.sejm.gov.pl, Dz.U. 2024 poz. 1221): prior consent for every subscriber or end user, businesses included. The sources below are kept as found.
 
 ### 6.1 Common EU base
 
@@ -109,11 +109,11 @@ Re-checked in code on 2026-12-19. Follow-up ticket numbers are added after the m
 6. **No country rule in code** (section 6): approval does not check the recipient's country or legal form. Ticket: gate approval on the e-marketing rule.
 7. **Studio users cannot be deleted.** Done (REV-295): erase anonymises the account (`erased-<id>@invalid.local`, memberships removed, sign-in refused) and keeps its records.
 8. **Backups.** Done (REV-299): retention stated in the notice (1.2) and DPA Annex II; `deploy/restore.sh` takes a safety backup, restores, then runs `privacy-reapply` so erasures, suppressions and opt-outs made after the backup are applied again. No off-server copy, on purpose: it needs an account and key handling not chosen yet; losing the server loses the backups (an encrypted `restic` copy is a possible later ticket).
-9. **Translations** of the consent text v3 and the legal documents need native and legal review.
-10. Transfer safeguards (DPF or SCC) of Anthropic, OpenAI, Google, Cloudflare and Stripe are stated as "to be confirmed", not verified.
+9. **Translations.** Done (REV-300): native speakers and the lawyer approved v3 in pl, lt, be and ru as it is; a test pins each text by SHA-256, so a change must become v4.
+10. **Transfer safeguards.** Done (REV-300): confirmed as the EU-US Data Privacy Framework or Standard Contractual Clauses in each provider's data processing terms (DPA sub-processor table).
 
 ## 8. Consent text history
 
 * **v1** (REV-257, draft, English): withdrawal "on my request page". Stored on early consents; refused for new consents.
 * **v2** (REV-259, draft, English): withdrawal through the link in the confirmation email. Stored; refused for new consents (`409 OWNER_CONSENT_TEXT_OUTDATED`).
-* **v3** (REV-176, final): English master and translations in pl, lt, be and ru (machine-assisted; native speakers and a lawyer must review them). It adds the sentence that Revamp processes the data as described in its privacy notice. The stored consent keeps the exact text and its `language`.
+* **v3** (REV-176, final): English master and translations in pl, lt, be and ru (reviewed and approved as they are by native speakers and the lawyer on 2026-12-19, REV-300). It adds the sentence that Revamp processes the data as described in its privacy notice. The stored consent keeps the exact text and its `language`.
