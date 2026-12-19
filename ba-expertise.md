@@ -212,7 +212,7 @@ The system has four kinds of users: studio owners, who manage the organization, 
 | A2 | Assumption | At least one LLM provider with vision support is available, through the platform or the studio’s own key. | Prototypes cannot be generated; the run ends in a visible failure with no stand-in page. |
 | A3 | Assumption | The manual process takes enough of a studio’s time per lead that cutting it to minutes matters; its duration was not measured. | G1 and K1 lose their value; the K1 baseline is timed on the manual process before the pilot. |
 | C1 | Constraint | One developer and the diploma timeline; the BA block is due on 30 October 2026. | E1–E3 are mandatory; E4 and E5 are built only if time allows. |
-| C2 | Constraint | GDPR and ePrivacy rules: lawful basis, identifiable sender, opt-out, consent where national law requires it [10], [11]. | Outreach is limited to markets after a legal review; the inbound flow is the consent-based channel. |
+| C2 | Constraint | GDPR and ePrivacy rules: lawful basis, identifiable sender, opt-out, consent where national law requires it [10], [11]. | Outreach is limited to markets after a legal review; the inbound flow is the consent-based channel. Findings for Poland (art. 398 of the Electronic Communications Law: prior consent, B2B included) and Lithuania (art. 81 of the Law on Electronic Communications: consent for natural persons, opt-out for legal persons) are in `privacy.md` section 6 (REV-176). |
 | C3 | Constraint | Node.js and TypeScript monorepo, MongoDB, Redis with BullMQ, S3-compatible storage; no mock data in runtime code. | Alternatives such as PostgreSQL or Temporal are out of scope for this project. |
 
 ### 2.4 Solution Concept
@@ -345,7 +345,7 @@ Table 13 lists the main risks with their probability (P) and impact (I), rated H
 | --- | --- | --- | --- | --- | --- |
 | R1 | Thin market: too few studios per area, lots stay unsold | H | H | Start with large cities; calibrate prices in the simulation; consider a price that falls while a lot stays unsold | E3, US7 |
 | R2 | Scope too large for the timeline | H | H | MoSCoW: E1–E3 first, E4 and E5 only if time allows | C1 |
-| R3 | Marketing e-mail rules differ by country | M | H | Legal review per market; opt-out across studios; consent-based inbound flow | E2, E4, REV-176 |
+| R3 | Marketing e-mail rules differ by country | M | H | Legal review per market (findings for Poland and Lithuania in `privacy.md` section 6); opt-out across studios; consent-based inbound flow; Privacy Notice and DPA published (REV-176) | E2, E4, REV-176 |
 | R4 | Cross-tenant data leak | L | H | One data-access layer; isolation tests on every endpoint (NFR3) | E1 |
 | R5 | A masked profile identifies a business and the purchase is bypassed | M | M | Coarse areas, banded scores, k threshold, rate limits (NFR9) | E3, US10 |
 | R6 | LLM cost rises or the provider fails | M | M | Audit once per business; per-studio quotas; several providers; visible failure state | E0, A2 |

@@ -2682,6 +2682,18 @@ paths:
       security: []
       parameters:
         - $ref: "#/components/parameters/ViewToken"
+        - name: lang
+          in: query
+          description: "REV-176: the language of `consentOffer.text` (`en`, `ru`, `be`, `pl` or `lt`); `en` when missing"
+          schema:
+            default: en
+            type: string
+            enum:
+              - en
+              - ru
+              - be
+              - pl
+              - lt
       responses:
         "200":
           description: The request as the owner sees it
@@ -2965,12 +2977,16 @@ paths:
       operationId: consentToOwnerCheck
       summary: Consent to one studio contacting the owner
       description: >-
-        Public (REV-257; text `v2` since REV-259). The view token is the credential; no captcha. Uses the per-IP limit
+        Public (REV-257; text `v2` since REV-259, final `v3` in five languages since REV-176). The view token is the
+        credential; no captcha. Uses the per-IP limit
 
         (`public-check-ip`, shared with the other check calls). Consent is allowed only from `CONFIRMED`. The body must
         name
 
-        the current consent text (`textVersion`), which `consentOffer` of `GET /public/checks/{viewToken}` shows.
+        the current consent text (`textVersion`), which `consentOffer` of `GET /public/checks/{viewToken}` shows, and
+
+        the `language` it was shown in (default `en`); the stored consent keeps the exact rendered text and the
+        language.
 
 
         The answer is the owner's view whatever the consent did, and never names a lot, a right or a studio. A repeat on
@@ -2989,7 +3005,8 @@ paths:
               $ref: "#/components/schemas/OwnerConsent"
             example:
               accepted: true
-              textVersion: v2
+              textVersion: v3
+              language: pl
       responses:
         "200":
           description: The request after the consent
@@ -6921,13 +6938,24 @@ components:
               enum:
                 - v1
                 - v2
+                - v3
+            language:
+              type: string
+              enum:
+                - en
+                - ru
+                - be
+                - pl
+                - lt
+              description: The language `text` is in (REV-176)
             text:
               type: string
           required:
             - textVersion
+            - language
             - text
           description: "REV-257: only while `CONFIRMED`; the text is rendered with the confirmed address, exactly what is stored
-            on consent"
+            on consent. REV-176: in the language of the `lang` query (`en` by default)"
         canConsent:
           type: boolean
           description: "REV-257: present with `consentOffer`"
@@ -6939,6 +6967,15 @@ components:
               format: date-time
             textVersion:
               type: string
+            language:
+              type: string
+              enum:
+                - en
+                - ru
+                - be
+                - pl
+                - lt
+              description: "REV-176: the language of the stored text; missing on `v1` and `v2` (English)"
             email:
               type: string
             text:
@@ -7020,13 +7057,24 @@ components:
               enum:
                 - v1
                 - v2
+                - v3
+            language:
+              type: string
+              enum:
+                - en
+                - ru
+                - be
+                - pl
+                - lt
+              description: The language `text` is in (REV-176)
             text:
               type: string
           required:
             - textVersion
+            - language
             - text
           description: "REV-257: only while `CONFIRMED`; the text is rendered with the confirmed address, exactly what is stored
-            on consent"
+            on consent. REV-176: in the language of the `lang` query (`en` by default)"
         canConsent:
           type: boolean
           description: "REV-257: present with `consentOffer`"
@@ -7038,6 +7086,15 @@ components:
               format: date-time
             textVersion:
               type: string
+            language:
+              type: string
+              enum:
+                - en
+                - ru
+                - be
+                - pl
+                - lt
+              description: "REV-176: the language of the stored text; missing on `v1` and `v2` (English)"
             email:
               type: string
             text:
@@ -7714,6 +7771,15 @@ components:
           enum:
             - v1
             - v2
+            - v3
+        language:
+          type: string
+          enum:
+            - en
+            - ru
+            - be
+            - pl
+            - lt
       required:
         - accepted
         - textVersion
