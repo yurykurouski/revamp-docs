@@ -129,6 +129,12 @@
 | `mvpGeneratedAt` | Date |  |  | Когда сгенерирована демо-страница |
 | `generationError`, `generationFailure`, `auditError` | String / Mixed |  |  | Причина последней ошибки генерации или аудита для оператора |
 | `ownerRequestId`, `ownerConsentedAt`, `ownerConsentEmail` | ObjectId → `ownerrequests` / Date / String |  | ✔ (`ownerConsentEmail`) | Согласие владельца (REV-257): заявка, время согласия и подтверждённый адрес в нижнем регистре, до 254 знаков. Проставляются только лиду студии, которая держит право (купила `INBOUND`-лот или уже держала право, когда владелец согласился); лиду другой студии никогда. `contactEmail` держателя согласием не заменяется, у покупателя `INBOUND`-лота он равен подтверждённому адресу |
+| `countryCode` | String |  |  | Страна лида, ISO 3166-1 alpha-2 в верхнем регистре (REV-298). Детерминированно: страна листинга или области поиска OSM, адрес листинга, адрес из аудита, ccTLD домена; моделью никогда. Старые лиды заполняет `backfill:lead-countries` (`--apply`) |
+| `outreachDraft` | вложенный объект |  |  | Сохранённый черновик письма, пока лид ждёт одобрения (REV-196); после одобрения `PUT /outreach/:id/draft` отвечает `409` |
+| `outreachDraft.subject` | String |  |  | Тема, до 300 знаков (API требует 1–300) |
+| `outreachDraft.preheader` | String |  |  | Текст превью во входящих, до 300 знаков |
+| `outreachDraft.body` | String |  |  | Тело простым текстом, до 20000 знаков (API требует непустое) |
+| `outreachDraft.savedAt` | Date | да |  | Когда черновик сохранён |
 | `outreachError` | вложенный объект |  |  | Почему отправка остановлена и лид вернулся на проверку (REV-226): `code` (`CONTACT_RIGHT_EXPIRED` — право закончилось, REV-226; `CONTACT_OPTED_OUT` — адрес получателя отказался, REV-227), `message` (до 500 знаков), `at`. Строит и проверяет `LeadOutreachErrorSchema` воркер, пишет `revertOutreachApproval` с валидаторами модели; следующее одобрение стирает |
 | `siteComplexity` | String (enum) |  |  | Класс сложности сайта по последнему аудиту |
 | `onePageBrochure` | Boolean |  |  | Сайт-визитка из одной страницы; такие лиды в списке первые |
@@ -188,6 +194,11 @@
 | `deliveryMode` | String (enum) |  |  | `SIMULATED`: доставка имитируется, письмо только сохранено (REV-221); пусто у писем до REV-221 |
 | `outbox` | вложенный объект |  | ✔ | Итоговое письмо (REV-221): `from`, `to`, `subject`, `html`, `text` (строки, обязательны) и `headers` (`Map` строк, значения — `outbox.headers.$*`: `List-Unsubscribe`, `List-Unsubscribe-Post`) |
 | `recipientEmail` | String | да | ✔ | Адрес получателя, нижний регистр |
+| `legalBasis` | Object |  |  | Основание письма по правилу страны (REV-298): `rule` (`CONSENT_REQUIRED` / `LEGAL_PERSON_ONLY` / `LEGITIMATE_INTEREST`), `country?`, `recipientIsLegalPerson?` (подтверждение оператора для Литвы), `consentRequestId?` (заявка владельца с согласием). Пишется при одобрении, снимается при откате |
+| `legalBasis.rule` | String (enum) | да |  | `CONSENT_REQUIRED`, `LEGAL_PERSON_ONLY`, `LEGITIMATE_INTEREST` |
+| `legalBasis.country` | String |  |  | ISO 3166-1 alpha-2; нет, если страна лида не найдена |
+| `legalBasis.recipientIsLegalPerson` | Boolean |  |  | `true`, только если правило `LEGAL_PERSON_ONLY` выполнено подтверждением оператора без согласия |
+| `legalBasis.consentRequestId` | ObjectId → `ownerrequests` |  |  | Заявка владельца, чьё согласие выполнило правило |
 | `subject`, `bodyHtml` | String | да |  | Тема и тело письма; без них отправка не запускается |
 | `previewText`, `bodyPlainText` | String |  |  | Прехедер и текстовая версия |
 | `trackingToken` | String | да |  | Уникальный токен в ссылках и пикселе отслеживания |
@@ -432,6 +443,7 @@
 | `consent.withdrawnAt` | Date |  |  | Когда владелец отозвал согласие (REV-258): пишется вместе со статусом `WITHDRAWN` |
 | `lotId` | ObjectId → `lots` |  |  | Входящий лот, который согласие создало или к которому присоединилось |
 | `rightId` | ObjectId → `contactrights` |  |  | Право, к которому привязано согласие (держателя) или которое выдала продажа входящего лота |
+| `erasedAt` | Date |  |  | Когда запрос субъекта (REV-295) стёр персональные данные заявки, которую держит действующее право или лот: адреса заменены на `erased:<SHA-256>`, прототип удалён, доказательство согласия осталось |
 
 ### 4.21. `platformemails` — письма платформы (REV-255)
 
@@ -523,6 +535,30 @@
 | `appliedAt` | Date | да |  | Когда миграция применена |
 | `release` | String | да |  | Релиз (тег образа, первые 12 знаков коммита), который её применил |
 
+### 4.24. `privacyrequests` — журнал запросов субъектов данных (REV-295)
+
+Одна запись на каждый поиск, выгрузку или стирание во вкладке Privacy администратора. Персональных данных нет: субъект хранится только HMAC. `tenantId` нет; пишет и читает только платформенный администратор. TTL 3 года по `createdAt` (REV-294). Восстановление из бэкапа (REV-299) повторяет стирания из этой коллекции.
+
+| Поле | Тип | Обяз. | ПДн | Ограничения и смысл |
+| --- | --- | --- | --- | --- |
+| `kind` | String (enum) | да |  | `lookup`, `export`, `erase` |
+| `subjectKind` | String (enum) | да |  | `email` или `domain` |
+| `subjectHash` | String | да |  | HMAC-SHA256 (ключ из `JWT_SECRET` под своей меткой) от `<subjectKind>:<нормализованное значение>`, 64 hex; само значение не хранится |
+| `actorUserId` | ObjectId → `users` | да |  | Администратор, выполнивший запрос |
+| `counts` | массив |  |  | Что найдено и изменено, по коллекциям |
+| `counts.collectionName` | String (enum) | да |  | Коллекция (`PRIVACY_COLLECTIONS` и сохраняемые `PRIVACY_RETAINED_COLLECTIONS`) |
+| `counts.matched`, `counts.deleted`, `counts.anonymised`, `counts.retained` | Number | да |  | Счётчики, не меньше 0 |
+| `erasedIds` | массив |  |  | Только у стирания: что удалено или обезличено |
+| `erasedIds.collectionName` | String (enum) | да |  | Коллекция |
+| `erasedIds.mode` | String (enum) | да |  | `deleted` или `anonymised` |
+| `erasedIds.ids` | ObjectId[] |  |  | Идентификаторы записей |
+| `storageFailed` | массив |  |  | Только у стирания: объекты хранилища, которые не удалось удалить; следующее стирание того же субъекта повторяет их |
+| `storageFailed.bucket` | String (enum) | да |  | `assets` (`revamp-assets`) или `demos` (`revamp-demos`) |
+| `storageFailed.key`, `storageFailed.prefix` | String |  |  | Ключ объекта или префикс, до 1024 знаков |
+| `completedAt` | Date |  |  | Когда запрос завершён |
+| `error` | String |  |  | Причина отказа или сбоя (без адресов) |
+| `createdAt`, `updatedAt` | Date |  |  | Mongoose-метки времени; `createdAt` — TTL 3 года |
+
 ## 5. Логическая схема
 
 ER-диаграмма покрывает все 21 коллекцию и каждое поле-ссылку (`ObjectId` с `ref`). Подпись связи — имя поля в дочерней коллекции. Кратность в нотации «вороньей лапки»: `||` — ровно один, `|o` — ноль или один, `o{` — ноль или много, `o|` — ноль или один на другой стороне. Ссылка без `required` рисуется как `|o` на стороне родителя; связь, которую держит уникальный индекс, — как `o|` на стороне ребёнка. Полноту диаграммы проверяет `npm run docs:check-dictionary` (`[ER diagram]`, REV-180): каждая модель — сущность, каждое поле-ссылка — подписанная связь между двумя её сущностями.
@@ -552,6 +588,7 @@ erDiagram
     Organization |o--o{ EmailCampaign : "tenantId"
     Lead |o--o{ AnalyticsEvent : "leadId"
     EmailCampaign |o--o{ AnalyticsEvent : "campaignId"
+    OwnerRequest |o--o{ EmailCampaign : "legalBasis.consentRequestId (REV-298)"
     MvpProject |o--o{ AnalyticsEvent : "mvpProjectId"
     Organization |o--o{ AnalyticsEvent : "tenantId"
 
@@ -564,6 +601,10 @@ erDiagram
     Organization |o--o{ Business : "contactHold.tenantId"
     SuppressedAddress {
         string hash "SHA-256 адреса, unique; без ссылок"
+    }
+    User |o--o{ PrivacyRequest : "actorUserId (REV-295)"
+    PrivacyRequest {
+        string subjectHash "HMAC субъекта (адрес или домен не хранится); TTL 3 года (REV-294)"
     }
 
     %% Лоты, интересы, сканирования (REV-232, REV-236, REV-237)
@@ -666,6 +707,9 @@ erDiagram
 | `lots` | `{ status: 1, releaseAt: -1 }` | составной | `GET /lots` (REV-233): открытые лоты с `releaseAt <= now`, новые первыми, без просмотра всей коллекции |
 | `platformemails` | `{ createdAt: -1, _id: -1 }` | составной | Outbox администратора `GET /admin/platform-emails` (`listPlatformEmails`): сортировка `{ createdAt: -1, _id: -1 }` идёт по индексу, без просмотра всей коллекции и сортировки в памяти (REV-285; прежний `{ createdAt: -1 }` эту сортировку не покрывал) |
 | `ledgerentries` | `{ reservationId: 1, createdAt: 1 }` | составной | Подмёт повторов полного возврата (REV-241): записи возврата удержаний в `REFUNDING` (`refundingWithEntries`, `refund-retries.ts`) |
+| `analyticsevents` | `{ timestamp: 1 }` | TTL 365 дней | Срок хранения событий отслеживания (REV-294, Privacy Notice §5); запросы его не читают, кроме поиска последней активности лида ежедневной задачей `retention-sweep` |
+| `platformemails` | `{ createdAt: 1 }` | TTL 90 дней | Срок хранения писем подтверждения владельцам (REV-294) |
+| `privacyrequests` | `{ createdAt: 1 }` | TTL 3 года | Срок хранения журнала запросов субъектов (REV-294, REV-295) |
 | `emailcampaigns` | `{ trackingToken: 1 }` | **уникальный** | Горячий путь: каждое открытие письма, клик и отписка ищут кампанию по токену (`/track/…`, публичные адреса). Уникальность не даёт двум письмам один токен |
 
 Индексов без запроса больше нет (REV-285): 20 незадействованных индексов (восемь у `analyticsevents`, `leads.niche`, `leads.contactEmail`, `leads.{ onePageBrochure, createdAt }`, `audits.status`, `mvpprojects.auditId`, `emailcampaigns.status`, `emailcampaigns.recipientEmail`, `contactrights.{ businessId, expiresAt }`, `lots.auditId`, `ledgerentries.{ tenantId, createdAt }`, `rightrefunds.{ tenantId, createdAt }` и прежний `platformemails.{ createdAt }`) схемы больше не объявляют; сами индексы удаляет миграция реестра в следующем релизе (правило «только расширение», REV-276). Индекс для будущего экрана добавляется вместе с его запросом. Уникальные индексы-ограничения, которые запросы не читают, перечислены в разделе 6.1.
