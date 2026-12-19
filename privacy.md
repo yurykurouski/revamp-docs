@@ -21,7 +21,7 @@ This file is the working layer behind them: the data inventory, the retention sc
 | `audits` | `extractedContacts`, site content, screenshots (S3), measurements | same | crawl of the public site by deterministic code | audit, prototype | same | with the lead | none | no |
 | `mvpprojects` | generated page (placeholders only), files in `revamp-demos` | same | generated | prototype | same | with the lead | none | no |
 | `emailcampaigns` | `recipientEmail`, draft, simulated outbox | recipients | lead | outreach (delivery is simulated, REV-221) | same | with the lead | none | no |
-| `analyticsevents` | `ipHash` (SHA-256 of IP and salt, 32 hex), raw `userAgent`, event type, time | recipients | pixel and links | measuring opens and clicks | legitimate interest | 12 months | none | no: follow-up ticket (TTL) |
+| `analyticsevents` | `ipHash` (HMAC-SHA-256 of the IP with a key derived from `JWT_SECRET`, 32 hex; REV-296), raw `userAgent`, event type, time | recipients | pixel and links | measuring opens and clicks | legitimate interest | 12 months | none | no: follow-up ticket (TTL) |
 | `businesses` | domain, niche, city, `optedOutAt` | businesses | public | shared registry | legitimate interest, legal obligation (opt-out) | while needed; opt-out entry indefinitely | none | opt-out is enforced for every studio |
 | `suppressedaddresses` | SHA-256 of the opted-out address (no plain address) | recipients | unsubscribe click | keep an opt-out | legal obligation, legitimate interest | indefinitely | lifted only by the owner's later consent | yes (consent lifts it, nothing else) |
 | `ownerrequests` | domain, city, `requesterIpHash` (HMAC), `confirmation.email`, token hashes, `consent` (text, version, language, time, HMAC of IP), prototype | owners | the public check | owner request, consent | consent (Art. 6(1)(a)); security: legitimate interest | unconfirmed: link expiry plus 30 days; consent: while active plus 3 years | status `EXPIRED` after `expiresAt`; hourly sweep deletes prototype files of `EXPIRED` and `WITHDRAWN` requests; the document itself is kept | partly: status and files yes, record deletion no |
@@ -100,8 +100,8 @@ Belarus and Russia are out of scope for outreach. Every new market needs this re
 
 Re-checked in code on 2026-12-19. Follow-up ticket numbers are added after the merge.
 
-1. **`IP_SALT` default.** `hashClientIp` in `apps/api/src/services/tracking.service.ts` falls back to the literal `revamp_telemetry_salt`; `IP_SALT` is not in `.env.example` or the README. Still true. Ticket: require a random `IP_SALT` in production.
-2. **Recipient address in worker logs.** The line `database-expertise.md` names (`Dispatching email to`) no longer exists, but two others do: `[EmailWorker] Running pre-flight MX validation for recipient: <address>` and `Simulating delivery to <address>` in `apps/workers/src/workers/email.worker.ts`, and `[EmailTestWorker] Simulating a test ... to <address>` in `email-test.worker.ts`. Ticket: mask them.
+1. **`IP_SALT` default.** Done (REV-296): tracking IPs are HMACs keyed from `JWT_SECRET` under their own label (`apps/api/src/services/ip-hash.ts`); no code default, no `IP_SALT`. Events stored before keep their old hashes.
+2. **Recipient address in worker logs.** Done (REV-297): every address in a log goes through `maskEmail` (`@revamp/db`, `j***@example.com`), and `scripts/__tests__/log-guard.spec.ts` fails on an unmasked one in the API, the workers or `packages/db`.
 3. **No TTL on `analyticsevents`**, and no TTL or sweep on any other collection (section 2). Ticket: TTL / sweep for the retention schedule.
 4. **No erase or anonymise a lead, and no export.** Ticket: data-subject request tooling.
 5. **`revamp_read` sees contacts unmasked.** Still true (database-expertise section 11); keep.
