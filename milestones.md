@@ -280,6 +280,7 @@ gantt
 | [**REV-103**](https://linear.app/revamp-proect/issue/REV-103) | Explain what the audit metrics mean in the Audit step | Аудит | ✅ Done |
 | [**REV-105**](https://linear.app/revamp-proect/issue/REV-105) | Audit web vitals: speedIndex is a stand-in value and fidOrInp is never measured | Аудит | ✅ Done |
 | [**REV-118**](https://linear.app/revamp-proect/issue/REV-118) | Review lead SEO findings and improve SEO metrics in the generated MVP | Аудит | ✅ Done |
+| [**REV-124**](https://linear.app/revamp-proect/issue/REV-124) | Complex sites: skip the automatic redesign MVP, offer SEO and web-standards fixes only | MVP | ✅ Done |
 | [**REV-144**](https://linear.app/revamp-proect/issue/REV-144) | Relative preload links crash the workers (happy-dom Invalid URL) | Аудит | ✅ Done |
 | [**REV-145**](https://linear.app/revamp-proect/issue/REV-145) | Lead stays AUDITING forever when its audit job stalls out | Аудит | ✅ Done |
 | [**REV-163**](https://linear.app/revamp-proect/issue/REV-163) | Shared Chromium restart closes the browser under in-flight contexts | Аудит | ✅ Done |

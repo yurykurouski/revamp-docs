@@ -137,6 +137,7 @@
 | `outreachDraft.savedAt` | Date | да |  | Когда черновик сохранён |
 | `outreachError` | вложенный объект |  |  | Почему отправка остановлена и лид вернулся на проверку (REV-226): `code` (`CONTACT_RIGHT_EXPIRED` — право закончилось, REV-226; `CONTACT_OPTED_OUT` — адрес получателя отказался, REV-227), `message` (до 500 знаков), `at`. Строит и проверяет `LeadOutreachErrorSchema` воркер, пишет `revertOutreachApproval` с валидаторами модели; следующее одобрение стирает |
 | `siteComplexity` | String (enum) |  |  | Класс сложности сайта по последнему аудиту |
+| `offer` | Mixed |  |  | Вид предложения (REV-124): `kind` (`redesign` \| `standards`), `reasons` (`complexity:<причина>` или `forced`), `decidedAt`, у `standards` — `standards` (проверки, проваленные, исправления с фрагментами `<head>`, баллы до/после). Нет у лидов до REV-124 (читается как редизайн) |
 | `onePageBrochure` | Boolean |  |  | Сайт-визитка из одной страницы; такие лиды в списке первые |
 
 ### 4.2. `audits` — отчёт аудита
@@ -233,6 +234,7 @@
 | `Audit.extractedContacts` | `ExtractedContactsSchema` | Сборщик бренда (`brand-extractor.service.ts`): поле, которое не проходит схему, отбрасывается с предупреждением, аудит не падает |
 | `Audit.extractedContent` | `SiteContentSchema` | Там же |
 | `Audit.axeViolations` | **Свободное поле.** Сырой отчёт axe-core: форма задаётся сторонней библиотекой, база хранит его только для показа оператору; сводка, по которой дашборд показывает число нарушений, лежит в типизированном `a11ySummary` | `axe.service.ts` |
+| `Lead.offer` | `LeadOfferSchema` | Воркер `ai-gen-queue` (предложение по стандартам) и воркер `deploy-queue` (редизайн), REV-124 |
 | `Lead.generationFailure` | `MvpRenderFailureSchema` | `handleGenerationFailure`: несовпадающее значение не пишется, лид всё равно возвращается в прежний статус |
 | `MvpProject.theme` | `MvpThemeSchema` | `checkMvpPage`: страница с недопустимой темой отклоняется как ошибка `page:theme` |
 | `MvpProject.controls` | `UpdateMvpTokensSchema` | `PATCH /mvp/:id/tokens` (валидация тела запроса) |

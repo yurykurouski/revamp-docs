@@ -58,6 +58,8 @@ tags:
     description: The model-designed prototype page, its changes and versions
   - name: Outreach
     description: Human-in-the-Loop approval gate and test sends
+  - name: Analytics
+    description: The studio's lead funnel, email opens and clicks, and mean audit score
   - name: Discovery
     description: Finding local businesses on OpenStreetMap or Google Places
   - name: Tracking
@@ -1150,6 +1152,9 @@ paths:
         Generates once from `AUDITED`; a lead that already has an MVP needs `forceRegenerate: true`. Generation is
         refused while one runs and once outreach is scheduled or sent. The lead moves to `GENERATING` only if it is still
         in the status that was checked, so two requests cannot both start.
+
+        A lead whose audit classed the site `COMPLEX` gets the code-built SEO and web-standards offer instead of a page
+        (REV-124); `forceRedesign: true` (with `forceRegenerate`) asks for the model's redesign anyway.
       requestBody:
         required: true
         content:
@@ -1570,6 +1575,94 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /outreach/{id}/draft:
+    put:
+      tags:
+        - Outreach
+      operationId: putOutreachDraft
+      summary: Save the operator's outreach draft on the lead
+      description: |-
+        Stores the draft as the editor holds it: `subject`, `preheader` and `body` as template text with its
+        `{{variables}}`, not rendered (REV-196). Empty strings are allowed because a draft may be unfinished; approval
+        keeps its own rules. Allowed only while the lead awaits approval (`NEEDS_APPROVAL`); the write is filtered on
+        that status. It changes nothing else: not the lead status, not the campaign, no queue, and nothing is sent.
+        The lead carries the draft as `outreachDraft`.
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subject:
+                  type: string
+                  maxLength: 300
+                preheader:
+                  type: string
+                  maxLength: 300
+                body:
+                  type: string
+                  maxLength: 20000
+              required:
+                - subject
+                - body
+              additionalProperties: false
+            example:
+              subject: A new home page for Smile Dental Clinic
+              preheader: We rebuilt your page from your own content
+              body: |-
+                Hello,
+
+                We built a prototype of your updated website:
+                {{demoUrl}}
+
+                Best regards
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    type: object
+                    properties:
+                      leadId:
+                        $ref: '#/components/schemas/ObjectId'
+                      savedAt:
+                        type: string
+                        format: date-time
+                    required:
+                      - leadId
+                      - savedAt
+                required:
+                  - success
+                  - data
+        '400':
+          description: '`INVALID_ID` or `VALIDATION_ERROR`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/LeadNotFound'
+        '409':
+          description: '`LEAD_NOT_AWAITING_APPROVAL`: the lead is not in `NEEDS_APPROVAL`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /outreach/{id}/approve:
     post:
       tags:
@@ -1582,7 +1675,10 @@ paths:
         approvals at once cannot both queue an email. The send is queued with a random delay of 15–45 s.
 
         `subject` and `body` are required (there is no default copy). `body` is plain text: it is stored as is and as
-        escaped HTML with paragraphs and a hidden preheader. If the send cannot be queued within 5 s, the lead and
+        escaped HTML with paragraphs and a hidden preheader. A country rule applies before anything is written (REV-298,
+        `email-marketing-rules.ts`): Poland needs the owner's consent, Lithuania needs it or `recipientIsLegalPerson: true`
+        (the operator confirms the business is a company, not a sole trader), every other country is allowed. The
+        campaign stores the basis as `legalBasis`. If the send cannot be queued within 5 s, the lead and
         campaign go back to `NEEDS_APPROVAL` and the answer is `503 EMAIL_QUEUE_UNAVAILABLE`.
       parameters:
         - $ref: '#/components/parameters/ObjectIdPath'
@@ -1595,6 +1691,7 @@ paths:
             example:
               subject: A new home page for Smile Dental Clinic
               preheader: We rebuilt your page from your own content
+              recipientIsLegalPerson: true
               body: |-
                 Hello Anna,
 
@@ -1646,7 +1743,7 @@ paths:
         '404':
           $ref: '#/components/responses/LeadNotFound'
         '409':
-          description: '`LEAD_NOT_AWAITING_APPROVAL` (not in `NEEDS_APPROVAL`), `NO_CONTACT_EMAIL` (the lead has no email) `SENDER_NOT_CONFIGURED` (the studio has no sender), `BUSINESS_OPTED_OUT` (the business, or the lead''s contact address under any business, asked not to be contacted; REV-227) or `CONTACT_RIGHT_REQUIRED` (the studio holds no active right to contact the business; `details.expiredAt` when it had one; REV-226). Nothing is written or queued'
+          description: '`LEAD_NOT_AWAITING_APPROVAL` (not in `NEEDS_APPROVAL`), `NO_CONTACT_EMAIL` (the lead has no email) `SENDER_NOT_CONFIGURED` (the studio has no sender), `BUSINESS_OPTED_OUT` (the business, or the lead''s contact address under any business, asked not to be contacted; REV-227), `CONTACT_RIGHT_REQUIRED` (the studio holds no active right to contact the business; `details.expiredAt` when it had one; REV-226), `MARKETING_CONSENT_REQUIRED` (the lead is in Poland, which needs the owner''s prior consent for a marketing email, and the studio''s right was not made by the owner''s consent; `details.country`; REV-298) or `LEGAL_PERSON_CONFIRMATION_REQUIRED` (the lead is in Lithuania without the owner''s consent and the body lacks `recipientIsLegalPerson: true`; REV-298). Nothing is written or queued'
           content:
             application/json:
               schema:
@@ -1820,6 +1917,108 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /analytics/overview:
+    get:
+      tags:
+        - Analytics
+      operationId: getAnalyticsOverview
+      summary: The studio's lead funnel, email opens and clicks, and mean audit score
+      description: |-
+        Read only, for every role, and only the caller's own studio's records. `leads.byStatus` has every status, 0 when
+        no lead has it. `emails.sent` counts simulated sends (REV-221: recorded in the outbox, nothing is delivered);
+        `openRate` and `clickRate` are `opened / sent` and `clicked / sent` as 0..1 and are 0 while `sent` is 0, so the
+        client shows "no data" instead of 0 %. `score.average` is the mean of the numeric `totalScore` of the studio's
+        leads, to one decimal, 0 while `scoredLeads` is 0. All numbers are computed in code from stored records, never
+        by a model.
+      responses:
+        '200':
+          description: The overview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    type: object
+                    properties:
+                      leads:
+                        type: object
+                        properties:
+                          total:
+                            type: integer
+                          byStatus:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                            required:
+                              - QUEUED
+                              - AUDITING
+                              - AUDIT_FAILED
+                              - AUDITED
+                              - GENERATING
+                              - NEEDS_APPROVAL
+                              - SCHEDULED
+                              - SENT
+                              - OPENED
+                              - CLICKED
+                              - ENGAGED
+                              - REJECTED
+                              - UNSUBSCRIBED
+                            description: Count per status; every status is present, 0 when no lead has it
+                        required:
+                          - total
+                          - byStatus
+                      emails:
+                        type: object
+                        properties:
+                          sent:
+                            type: integer
+                            description: Simulated sends recorded in the outbox (REV-221), not deliveries
+                          opened:
+                            type: integer
+                          clicked:
+                            type: integer
+                          openRate:
+                            type: number
+                            minimum: 0
+                            maximum: 1
+                            description: opened / sent; 0 while sent is 0
+                          clickRate:
+                            type: number
+                            minimum: 0
+                            maximum: 1
+                            description: clicked / sent; 0 while sent is 0
+                        required:
+                          - sent
+                          - opened
+                          - clicked
+                          - openRate
+                          - clickRate
+                      score:
+                        type: object
+                        properties:
+                          scoredLeads:
+                            type: integer
+                          average:
+                            type: number
+                            minimum: 0
+                            description: Mean audit score of the scored leads, 1 decimal; 0 while none
+                        required:
+                          - scoredLeads
+                          - average
+                    required:
+                      - leads
+                      - emails
+                      - score
+                required:
+                  - success
+                  - data
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
   /discovery:
     post:
       tags:
@@ -2417,6 +2616,18 @@ paths:
       security: []
       parameters:
         - $ref: '#/components/parameters/ViewToken'
+        - name: lang
+          in: query
+          description: 'REV-176: the language of `consentOffer.text` (`en`, `ru`, `be`, `pl` or `lt`); `en` when missing'
+          schema:
+            default: en
+            type: string
+            enum:
+              - en
+              - ru
+              - be
+              - pl
+              - lt
       responses:
         '200':
           description: The request as the owner sees it
@@ -2675,9 +2886,10 @@ paths:
       operationId: consentToOwnerCheck
       summary: Consent to one studio contacting the owner
       description: |-
-        Public (REV-257; text `v2` since REV-259). The view token is the credential; no captcha. Uses the per-IP limit
+        Public (REV-257; text `v2` since REV-259, final `v3` in five languages since REV-176). The view token is the credential; no captcha. Uses the per-IP limit
         (`public-check-ip`, shared with the other check calls). Consent is allowed only from `CONFIRMED`. The body must name
-        the current consent text (`textVersion`), which `consentOffer` of `GET /public/checks/{viewToken}` shows.
+        the current consent text (`textVersion`), which `consentOffer` of `GET /public/checks/{viewToken}` shows, and
+        the `language` it was shown in (default `en`); the stored consent keeps the exact rendered text and the language.
 
         The answer is the owner's view whatever the consent did, and never names a lot, a right or a studio. A repeat on
         `CONSENTED` is the same `200`. Consent sends no email: the withdrawal link is in the confirmation email recorded
@@ -2693,7 +2905,8 @@ paths:
               $ref: '#/components/schemas/OwnerConsent'
             example:
               accepted: true
-              textVersion: v2
+              textVersion: v3
+              language: pl
       responses:
         '200':
           description: The request after the consent
@@ -4124,6 +4337,495 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /admin/privacy/lookup:
+    post:
+      tags:
+        - Admin
+      operationId: lookupPrivacySubject
+      summary: Find what holds an email address or a business domain
+      description: |-
+        Platform administrators only (REV-295). Give exactly one of `email` and `domain`. The email is matched in any
+        case against accounts, invitations, leads, audit contacts, campaign recipients, owner requests, the platform
+        outbox and a studio's sender; a domain against the shared business, its leads, platform audits and owner
+        requests. `matches` lists, per collection, the records an erasure would delete or anonymise (at most 50 ids
+        each); `retained` lists the accounting and consent records an erasure keeps. Each call records one
+        `privacyrequests` document holding the HMAC of the subject, never the value.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                  format: email
+                  pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                domain:
+                  type: string
+                  minLength: 1
+                  maxLength: 300
+              additionalProperties: false
+            example:
+              email: info@smile-dental.example
+      responses:
+        '200':
+          description: The records that hold the subject
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    type: object
+                    properties:
+                      requestId:
+                        description: The `privacyrequests` record of this lookup
+                        allOf:
+                          - $ref: '#/components/schemas/ObjectId'
+                      subject:
+                        type: object
+                        properties:
+                          kind:
+                            type: string
+                            enum:
+                              - email
+                              - domain
+                          value:
+                            type: string
+                            description: 'Normalised: an email in lower case, a domain without `www.`'
+                        required:
+                          - kind
+                          - value
+                        description: What the request is about
+                      matches:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            collection:
+                              type: string
+                              enum:
+                                - users
+                                - memberships
+                                - invitations
+                                - organizations
+                                - businesses
+                                - leads
+                                - audits
+                                - mvpprojects
+                                - emailcampaigns
+                                - analyticsevents
+                                - ownerrequests
+                                - platformemails
+                                - suppressedaddresses
+                                - contactrights
+                                - lots
+                                - lotreservations
+                                - ledgerentries
+                                - rightrefunds
+                            count:
+                              type: integer
+                              minimum: 0
+                            ids:
+                              maxItems: 50
+                              type: array
+                              items:
+                                type: string
+                              description: At most 50 ids; empty for `suppressedaddresses`
+                          required:
+                            - collection
+                            - count
+                            - ids
+                          description: The records of one collection that hold the subject
+                      retained:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            collection:
+                              type: string
+                              enum:
+                                - users
+                                - memberships
+                                - invitations
+                                - organizations
+                                - businesses
+                                - leads
+                                - audits
+                                - mvpprojects
+                                - emailcampaigns
+                                - analyticsevents
+                                - ownerrequests
+                                - platformemails
+                                - suppressedaddresses
+                                - contactrights
+                                - lots
+                                - lotreservations
+                                - ledgerentries
+                                - rightrefunds
+                            count:
+                              type: integer
+                              minimum: 0
+                            ids:
+                              maxItems: 50
+                              type: array
+                              items:
+                                type: string
+                              description: At most 50 ids; empty for `suppressedaddresses`
+                          required:
+                            - collection
+                            - count
+                            - ids
+                          description: The records of one collection that hold the subject
+                        description: 'Records an erasure keeps: accounting and proof of a right'
+                    required:
+                      - requestId
+                      - subject
+                      - matches
+                      - retained
+                    description: '`IPrivacyLookup` in `@revamp/shared-types` (REV-295)'
+                required:
+                  - success
+                  - data
+              example:
+                success: true
+                data:
+                  requestId: 6757c2d09d4e5a0012ab3901
+                  subject:
+                    kind: email
+                    value: info@smile-dental.example
+                  matches:
+                    - collection: leads
+                      count: 1
+                      ids:
+                        - 6757c2d09d4e5a0012ab3101
+                    - collection: suppressedaddresses
+                      count: 1
+                      ids: []
+                  retained:
+                    - collection: lotreservations
+                      count: 1
+                      ids:
+                        - 6757c2d09d4e5a0012ab3701
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/privacy/export:
+    post:
+      tags:
+        - Admin
+      operationId: exportPrivacySubject
+      summary: Export the personal data of an email address or a business domain
+      description: |-
+        Platform administrators only (REV-295), for an access or portability request. Same body as the lookup. The answer
+        carries `Content-Disposition: attachment`, so a browser saves it as a file. It holds the personal fields of every
+        match, never a password hash, a token hash, a link of the platform outbox or a payment secret, and at most
+        10,000 records per collection. Records an erasure would keep (payments, ledger, rights) are under `retained`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                  format: email
+                  pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                domain:
+                  type: string
+                  minLength: 1
+                  maxLength: 300
+              additionalProperties: false
+            example:
+              domain: smile-dental.example
+      responses:
+        '200':
+          description: The personal data of the subject
+          headers:
+            Content-Disposition:
+              description: An attachment named after the request
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    type: object
+                    properties:
+                      requestId:
+                        $ref: '#/components/schemas/ObjectId'
+                      subject:
+                        type: object
+                        properties:
+                          kind:
+                            type: string
+                            enum:
+                              - email
+                              - domain
+                          value:
+                            type: string
+                            description: 'Normalised: an email in lower case, a domain without `www.`'
+                        required:
+                          - kind
+                          - value
+                        description: What the request is about
+                      generatedAt:
+                        type: string
+                        format: date-time
+                      collections:
+                        type: object
+                        additionalProperties:
+                          type: array
+                          items:
+                            type: object
+                      retained:
+                        type: object
+                        additionalProperties:
+                          type: array
+                          items:
+                            type: object
+                      notes:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                      - requestId
+                      - subject
+                      - generatedAt
+                      - collections
+                      - retained
+                      - notes
+                    description: '`IPrivacyExport`: the personal fields of every match, without credentials or secrets (REV-295)'
+                required:
+                  - success
+                  - data
+              example:
+                success: true
+                data:
+                  requestId: 6757c2d09d4e5a0012ab3902
+                  subject:
+                    kind: domain
+                    value: smile-dental.example
+                  generatedAt: '2026-12-19T10:00:00.000Z'
+                  collections:
+                    leads:
+                      - id: 6757c2d09d4e5a0012ab3101
+                        businessName: Smile Dental Clinic
+                        contactEmail: info@smile-dental.example
+                  retained: {}
+                  notes:
+                    - 'Credentials are not exported: password hashes, invitation and confirmation tokens.'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/privacy/erase:
+    post:
+      tags:
+        - Admin
+      operationId: erasePrivacySubject
+      summary: Erase or anonymise the data of an email address or a business domain
+      description: |-
+        Platform administrators only (REV-295). The body is the lookup body plus `confirm`, which repeats the email or
+        the domain. Deletes the leads with their audits, MVP pages, campaigns, outboxes and tracking events, owner
+        requests with their outbox and prototype, and invitations; anonymises accounts (sign-in and old tokens stop
+        working) and any lead or owner request that a right or lot still depends on; removes the stored screenshots and
+        pages afterwards. It never deletes ledger entries, lot reservations, partial refunds, contact rights, the
+        opt-out list or the shared business. An account that is the only owner of a studio with other members or payments
+        in flight, has a payment in flight, or is the admin who asks, blocks the whole request (`409`, nothing changed).
+        Repeating the call finds nothing more and tries again the stored objects an earlier call could not delete.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                  format: email
+                  pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                domain:
+                  type: string
+                  minLength: 1
+                  maxLength: 300
+                confirm:
+                  type: string
+                  minLength: 1
+                  maxLength: 300
+              required:
+                - confirm
+              additionalProperties: false
+            example:
+              email: info@smile-dental.example
+              confirm: info@smile-dental.example
+      responses:
+        '200':
+          description: What was deleted, anonymised and kept
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                  data:
+                    type: object
+                    properties:
+                      requestId:
+                        $ref: '#/components/schemas/ObjectId'
+                      subject:
+                        type: object
+                        properties:
+                          kind:
+                            type: string
+                            enum:
+                              - email
+                              - domain
+                          value:
+                            type: string
+                            description: 'Normalised: an email in lower case, a domain without `www.`'
+                        required:
+                          - kind
+                          - value
+                        description: What the request is about
+                      counts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            collection:
+                              type: string
+                              enum:
+                                - users
+                                - memberships
+                                - invitations
+                                - organizations
+                                - businesses
+                                - leads
+                                - audits
+                                - mvpprojects
+                                - emailcampaigns
+                                - analyticsevents
+                                - ownerrequests
+                                - platformemails
+                                - suppressedaddresses
+                                - contactrights
+                                - lots
+                                - lotreservations
+                                - ledgerentries
+                                - rightrefunds
+                            matched:
+                              type: integer
+                              minimum: 0
+                            deleted:
+                              type: integer
+                              minimum: 0
+                            anonymised:
+                              type: integer
+                              minimum: 0
+                            retained:
+                              type: integer
+                              minimum: 0
+                          required:
+                            - collection
+                            - matched
+                            - deleted
+                            - anonymised
+                            - retained
+                      storageFailed:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bucket:
+                              type: string
+                              enum:
+                                - assets
+                                - demos
+                            key:
+                              type: string
+                            prefix:
+                              type: string
+                          required:
+                            - bucket
+                        description: Stored objects that were not deleted; the next erase of the subject tries them again
+                      completedAt:
+                        type: string
+                        format: date-time
+                    required:
+                      - requestId
+                      - subject
+                      - counts
+                      - storageFailed
+                      - completedAt
+                    description: '`IPrivacyEraseResult` in `@revamp/shared-types` (REV-295)'
+                required:
+                  - success
+                  - data
+              example:
+                success: true
+                data:
+                  requestId: 6757c2d09d4e5a0012ab3903
+                  subject:
+                    kind: email
+                    value: info@smile-dental.example
+                  counts:
+                    - collection: leads
+                      matched: 1
+                      deleted: 1
+                      anonymised: 0
+                      retained: 0
+                    - collection: lotreservations
+                      matched: 1
+                      deleted: 0
+                      anonymised: 0
+                      retained: 1
+                  storageFailed: []
+                  completedAt: '2026-12-19T10:00:05.000Z'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: '`PRIVACY_ERASE_BLOCKED`: `details.blockers` lists the accounts (`userId`, `reason`: `sole_owner_with_members`, `live_reservations` or `self`); nothing was changed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error:
+                  code: PRIVACY_ERASE_BLOCKED
+                  message: Some accounts cannot be erased yet; nothing was changed
+                  details:
+                    blockers:
+                      - userId: 6757c2d09d4e5a0012ab3001
+                        reason: sole_owner_with_members
 components:
   headers:
     RateLimitLimit:
@@ -4547,6 +5249,8 @@ components:
         - BUSINESS_IN_COOLDOWN
         - BUSINESS_OPTED_OUT
         - CONTACT_RIGHT_REQUIRED
+        - MARKETING_CONSENT_REQUIRED
+        - LEGAL_PERSON_CONFIRMATION_REQUIRED
         - LOT_NOT_FOUND
         - LOT_NOT_ELIGIBLE
         - LOT_ALREADY_LIVE
@@ -4586,6 +5290,7 @@ components:
         - OWNER_CONSENT_UNAVAILABLE
         - OWNER_WITHDRAWAL_INVALID
         - OWNER_WITHDRAWAL_NOT_ALLOWED
+        - PRIVACY_ERASE_BLOCKED
       description: '`API_ERROR_CODES` in `@revamp/shared-types`; meaning and recovery of each in `guides/errors.md`'
     ErrorResponse:
       type: object
@@ -4819,6 +5524,9 @@ components:
             - lt
         ownerName:
           type: string
+        countryCode:
+          type: string
+          description: 'REV-298: ISO 3166-1 alpha-2 country, from the discovery result, the extracted address or the domain TLD; absent when none gave one'
         status:
           $ref: '#/components/schemas/LeadStatus'
         totalScore:
@@ -4916,6 +5624,26 @@ components:
             - message
             - at
           description: Why the email worker stopped a send and returned the lead to review (REV-226); cleared by the next approval
+        outreachDraft:
+          type: object
+          properties:
+            subject:
+              type: string
+              maxLength: 300
+            preheader:
+              type: string
+              maxLength: 300
+            body:
+              type: string
+              maxLength: 20000
+            savedAt:
+              type: string
+              format: date-time
+          required:
+            - subject
+            - body
+            - savedAt
+          description: 'The operator''s saved outreach draft: template text with `{{variables}}`, not rendered (REV-196)'
         siteComplexity:
           type: string
           enum:
@@ -4925,6 +5653,92 @@ components:
             - UNKNOWN
         onePageBrochure:
           type: boolean
+        offer:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - redesign
+                - standards
+            reasons:
+              type: array
+              items:
+                type: string
+              description: '`complexity:<reason>` for the standards offer, `forced` for a forced redesign'
+            decidedAt:
+              type: string
+              format: date-time
+            standards:
+              type: object
+              properties:
+                checks:
+                  type: object
+                  properties:
+                    https:
+                      type: boolean
+                    viewport:
+                      type: boolean
+                    title:
+                      type: boolean
+                    metaDescription:
+                      type: boolean
+                    singleH1:
+                      type: boolean
+                    favicon:
+                      type: boolean
+                    structuredData:
+                      type: boolean
+                    openGraph:
+                      type: boolean
+                  description: The audit's standards checks, as read; a check an old audit lacks is absent
+                failed:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - https
+                      - viewport
+                      - title
+                      - metaDescription
+                      - singleH1
+                      - favicon
+                      - structuredData
+                      - openGraph
+                fixes:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      check:
+                        type: string
+                        enum:
+                          - https
+                          - viewport
+                          - title
+                          - metaDescription
+                          - singleH1
+                          - favicon
+                          - structuredData
+                          - openGraph
+                      snippet:
+                        type: string
+                        description: '`<head>` markup built by code from verified data; absent means advice only'
+                    required:
+                      - check
+                scoreBefore:
+                  type: number
+                scoreAfter:
+                  type: number
+              required:
+                - checks
+                - failed
+                - fixes
+          required:
+            - kind
+            - reasons
+            - decidedAt
+          description: '`ILeadOffer` in `@revamp/shared-types` (REV-124): a complex site gets the code-built SEO and web-standards offer instead of an automatic redesign MVP'
         createdAt:
           type: string
           format: date-time
@@ -4993,6 +5807,9 @@ components:
             - lt
         ownerName:
           type: string
+        countryCode:
+          type: string
+          description: 'REV-298: ISO 3166-1 alpha-2 country, from the discovery result, the extracted address or the domain TLD; absent when none gave one'
         status:
           $ref: '#/components/schemas/LeadStatus'
         totalScore:
@@ -5090,6 +5907,26 @@ components:
             - message
             - at
           description: Why the email worker stopped a send and returned the lead to review (REV-226); cleared by the next approval
+        outreachDraft:
+          type: object
+          properties:
+            subject:
+              type: string
+              maxLength: 300
+            preheader:
+              type: string
+              maxLength: 300
+            body:
+              type: string
+              maxLength: 20000
+            savedAt:
+              type: string
+              format: date-time
+          required:
+            - subject
+            - body
+            - savedAt
+          description: 'The operator''s saved outreach draft: template text with `{{variables}}`, not rendered (REV-196)'
         siteComplexity:
           type: string
           enum:
@@ -5099,6 +5936,92 @@ components:
             - UNKNOWN
         onePageBrochure:
           type: boolean
+        offer:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - redesign
+                - standards
+            reasons:
+              type: array
+              items:
+                type: string
+              description: '`complexity:<reason>` for the standards offer, `forced` for a forced redesign'
+            decidedAt:
+              type: string
+              format: date-time
+            standards:
+              type: object
+              properties:
+                checks:
+                  type: object
+                  properties:
+                    https:
+                      type: boolean
+                    viewport:
+                      type: boolean
+                    title:
+                      type: boolean
+                    metaDescription:
+                      type: boolean
+                    singleH1:
+                      type: boolean
+                    favicon:
+                      type: boolean
+                    structuredData:
+                      type: boolean
+                    openGraph:
+                      type: boolean
+                  description: The audit's standards checks, as read; a check an old audit lacks is absent
+                failed:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - https
+                      - viewport
+                      - title
+                      - metaDescription
+                      - singleH1
+                      - favicon
+                      - structuredData
+                      - openGraph
+                fixes:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      check:
+                        type: string
+                        enum:
+                          - https
+                          - viewport
+                          - title
+                          - metaDescription
+                          - singleH1
+                          - favicon
+                          - structuredData
+                          - openGraph
+                      snippet:
+                        type: string
+                        description: '`<head>` markup built by code from verified data; absent means advice only'
+                    required:
+                      - check
+                scoreBefore:
+                  type: number
+                scoreAfter:
+                  type: number
+              required:
+                - checks
+                - failed
+                - fixes
+          required:
+            - kind
+            - reasons
+            - decidedAt
+          description: '`ILeadOffer` in `@revamp/shared-types` (REV-124): a complex site gets the code-built SEO and web-standards offer instead of an automatic redesign MVP'
         createdAt:
           type: string
           format: date-time
@@ -6047,6 +6970,12 @@ components:
         verifiedOwnerRequest:
           type: boolean
           description: 'REV-257: the owner asked to be contacted; says nothing that identifies the business'
+        offer:
+          type: string
+          enum:
+            - redesign
+            - standards
+          description: 'REV-124: what the buyer gets, `standards` (SEO and web-standards fixes, no prototype) for a lot whose audit classed the site `COMPLEX`, else `redesign`; the class and its reasons are never listed'
       required:
         - id
         - niche
@@ -6057,6 +6986,7 @@ components:
         - releaseAt
         - signals
         - verifiedOwnerRequest
+        - offer
       additionalProperties: false
       description: '`IMaskedLot` in `@revamp/shared-types`. The only shape of a listed lot (strict `MaskedLotSchema`): no business, audit, name, domain, contact or exact measurement.'
     ReleaseSchedule:
@@ -6487,12 +7417,23 @@ components:
               enum:
                 - v1
                 - v2
+                - v3
+            language:
+              type: string
+              enum:
+                - en
+                - ru
+                - be
+                - pl
+                - lt
+              description: The language `text` is in (REV-176)
             text:
               type: string
           required:
             - textVersion
+            - language
             - text
-          description: 'REV-257: only while `CONFIRMED`; the text is rendered with the confirmed address, exactly what is stored on consent'
+          description: 'REV-257: only while `CONFIRMED`; the text is rendered with the confirmed address, exactly what is stored on consent. REV-176: in the language of the `lang` query (`en` by default)'
         canConsent:
           type: boolean
           description: 'REV-257: present with `consentOffer`'
@@ -6504,6 +7445,15 @@ components:
               format: date-time
             textVersion:
               type: string
+            language:
+              type: string
+              enum:
+                - en
+                - ru
+                - be
+                - pl
+                - lt
+              description: 'REV-176: the language of the stored text; missing on `v1` and `v2` (English)'
             email:
               type: string
             text:
@@ -6584,12 +7534,23 @@ components:
               enum:
                 - v1
                 - v2
+                - v3
+            language:
+              type: string
+              enum:
+                - en
+                - ru
+                - be
+                - pl
+                - lt
+              description: The language `text` is in (REV-176)
             text:
               type: string
           required:
             - textVersion
+            - language
             - text
-          description: 'REV-257: only while `CONFIRMED`; the text is rendered with the confirmed address, exactly what is stored on consent'
+          description: 'REV-257: only while `CONFIRMED`; the text is rendered with the confirmed address, exactly what is stored on consent. REV-176: in the language of the `lang` query (`en` by default)'
         canConsent:
           type: boolean
           description: 'REV-257: present with `consentOffer`'
@@ -6601,6 +7562,15 @@ components:
               format: date-time
             textVersion:
               type: string
+            language:
+              type: string
+              enum:
+                - en
+                - ru
+                - be
+                - pl
+                - lt
+              description: 'REV-176: the language of the stored text; missing on `v1` and `v2` (English)'
             email:
               type: string
             text:
@@ -6716,6 +7686,9 @@ components:
           type: string
         city:
           type: string
+        countryCode:
+          type: string
+          description: 'REV-298: ISO 3166-1 alpha-2 country the provider gave; absent when it gave none'
         leadId:
           $ref: '#/components/schemas/ObjectId'
         assessment:
@@ -7005,6 +7978,9 @@ components:
         forceRegenerate:
           default: false
           type: boolean
+        forceRedesign:
+          type: boolean
+          description: 'REV-124: build the redesign of a site the audit classed `COMPLEX`, which otherwise gets the SEO and web-standards offer'
         provider:
           type: string
           enum:
@@ -7106,6 +8082,8 @@ components:
           type: string
           minLength: 1
           maxLength: 20000
+        recipientIsLegalPerson:
+          type: boolean
       required:
         - subject
         - body
@@ -7274,6 +8252,15 @@ components:
           enum:
             - v1
             - v2
+            - v3
+        language:
+          type: string
+          enum:
+            - en
+            - ru
+            - be
+            - pl
+            - lt
       required:
         - accepted
         - textVersion
