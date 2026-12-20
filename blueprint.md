@@ -814,7 +814,7 @@ interface IMvpProject {
     createdAt: Date;
   }>;
   performance?: {                 // REV-119 (MvpPerformanceSchema): опубликованная страница в мобильном профиле аудита, LCP и CLS тем же кодом в странице (VitalsService.readVitalsInPage); при каждой публикации
-    webVitals: { lcp?: number; cls?: number };   // lcp в мс; без LCP — error, подставного числа нет
+    webVitals?: { lcp?: number; cls?: number };  // lcp в мс; без LCP — error, подставного числа нет; REV-303: при сбое загрузки поля нет (только error, host, measuredAt)
     score?: number;               // calculatePerformanceScore, как у оригинала; только при LCP
     host: string;                 // где измерено: хост превью, а не хостинг бизнеса
     measuredAt: Date;
