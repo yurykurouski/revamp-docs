@@ -235,6 +235,7 @@
 | `Audit.extractedContent` | `SiteContentSchema` | Там же |
 | `Audit.axeViolations` | **Свободное поле.** Сырой отчёт axe-core: форма задаётся сторонней библиотекой, база хранит его только для показа оператору; сводка, по которой дашборд показывает число нарушений, лежит в типизированном `a11ySummary` | `axe.service.ts` |
 | `Lead.offer` | `LeadOfferSchema` | Воркер `ai-gen-queue` (предложение по стандартам) и воркер `deploy-queue` (редизайн), REV-124 |
+| `OwnerRequest.preview.standards` | `StandardsOfferSchema` | Воркер `owner-preview-queue` (сложный сайт владельца), REV-302 |
 | `Lead.generationFailure` | `MvpRenderFailureSchema` | `handleGenerationFailure`: несовпадающее значение не пишется, лид всё равно возвращается в прежний статус |
 | `MvpProject.theme` | `MvpThemeSchema` | `checkMvpPage`: страница с недопустимой темой отклоняется как ошибка `page:theme` |
 | `MvpProject.controls` | `UpdateMvpTokensSchema` | `PATCH /mvp/:id/tokens` (валидация тела запроса) |
@@ -424,9 +425,12 @@
 | `preview.waitingUntil` | Date |  |  | Пока `WAITING`: когда сбросится суточный лимит (00:00 UTC) |
 | `preview.storagePath` | String |  |  | `owner-previews/<requestId>/<nonce>/index.html` в `revamp-demos`; формат проверяет схема |
 | `preview.url` | String |  |  | Адрес страницы на хосте файлов; показывается владельцу только в `READY`; снимается при `DELETED` |
+| `preview.kind` | String (enum) |  |  | REV-302: `standards` — вместо прототипа предложение по SEO и веб-стандартам (сайт `COMPLEX`); нет поля — прототип |
+| `preview.reasons` | [String] |  |  | REV-302: причины решения `complexity:<причина>`, не больше 20 строк по 100 знаков (`OfferReasonsSchema`) |
+| `preview.standards` | Mixed (`IStandardsOffer`) |  |  | REV-302: проваленные проверки, исправление к каждой, оценка до и после; проверяет `StandardsOfferSchema` в воркере; без файла и `url`, поэтому не копируется и не удаляется очисткой; при анонимизации снимается вместе с `kind` и `reasons`, прототип → `DELETED` |
 | `preview.reusedFromRequestId` | ObjectId → `ownerrequests` |  |  | Заявка, чья готовая страница скопирована; в ответе не показывается |
 | `preview.error` | вложенный объект |  |  | Причина провала для оператора; владелец видит только фиксированную фразу |
-| `preview.error.code` | String (enum) | да |  | `not_configured`, `call_failed`, `invalid_page`, `publish_failed`, `audit_missing`, `queue_unavailable`, `stalled`, `demo_data` |
+| `preview.error.code` | String (enum) | да |  | `not_configured`, `call_failed`, `invalid_page`, `publish_failed`, `audit_missing`, `queue_unavailable`, `stalled`, `demo_data`, `offer_invalid` (REV-302, не повторяется) |
 | `preview.error.message` | String | да |  | До 300 знаков |
 | `preview.error.at` | Date | да |  | Когда записан провал |
 | `preview.deletedAt` | Date |  |  | Когда файл удалён из хранилища после истечения заявки |
