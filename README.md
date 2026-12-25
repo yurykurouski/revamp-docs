@@ -123,7 +123,8 @@ flowchart LR
 │   └── db/              # Модели Mongoose, общие для API и воркеров (REV-48)
 ├── deploy/              # Продакшен-деплой (Docker, Nginx, скрипты)
 ├── scripts/             # Сервисные скрипты
-├── docker-compose.yml   # MongoDB 7.0, Redis 7.2, MinIO
+├── docker-compose.yml   # вся система (docker compose up, REV-304)
+├── docker-compose.dev.yml # MongoDB 7.0, Redis 7.2, MinIO для npm run dev
 ├── docs/agents/        # ticket-pipeline.md: полный конвейер тикетов и DoD (REV-205)
 └── AGENTS.md            # Правила для ИИ-разработчика; правила областей — в apps/*/AGENTS.md и packages/db/AGENTS.md (REV-205)
 ```

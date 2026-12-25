@@ -11,7 +11,8 @@
 ```bash
 npm run setup          # один раз: Node 20+, зависимости, Chromium, .env, MongoDB/Redis/MinIO
 npm run dev            # API http://localhost:4000/api/v1, воркеры, дашборд :5173
-npm run stack:up       # вся система в контейнерах (docker-compose.full.yml)
+docker compose up -d --build --wait   # вся система в контейнерах, нужен только Docker (docker-compose.yml, REV-304)
+npm run stack:up       # то же через помощник, берёт значения из .env
 npm test               # весь набор Vitest
 ```
 
