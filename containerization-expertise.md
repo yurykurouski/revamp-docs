@@ -37,7 +37,7 @@
 | ENV вместо хардкода | Есть (REV-218) | приложения читают `.env`; MinIO в dev-файле берёт `S3_ACCESS_KEY`/`S3_SECRET_KEY` из `.env`, в полном стеке `docker-compose.yml` (REV-304) секретов в переменных нет: одноразовый `secrets-init` пишет их в том `stack_secrets` (из `.stack-secrets/` или генерирует), `.env` необязателен |
 | Тома для данных | Есть | `mongo_data`, `mongo_config`, `redis_data`, `minio_data`, тома certbot |
 | EXPOSE | Есть (REV-264) | api 4000, dashboard 8080, workers 9101 (порт метрик Prometheus, `METRICS_PORT`; только внутри сети compose, наружу не публикуется) |
-| Размер образов | Есть (REV-217, REV-265) | workers 1.02 GB (почти на пределе 1 GB; рост — версия Playwright и обновления ОС, REV-267), api 216 MB, dashboard 84.6 MB; измерено 12.12.2026, README «Metrics (REV-265)» |
+| Размер образов | Есть (REV-217, REV-265, REV-305) | Бюджеты в `scripts/lib/docker-size.mjs` (api 300, workers 1000, dashboard 100 MB, десятичные), проверка `npm run docker:size` в джобе CI `Stack test` после `stack:test`: падает при превышении или отсутствии образа, предупреждает при запасе < 10 %. Меряется сумма размеров файлов экспортированного образа (`docker export`) — одна и та же величина на overlay2 и containerd (`inspect .Size` на containerd — сжатый размер, `docker history` — занятые блоки). REV-305 убрал из workers программный OpenGL Mesa (`libgl1-mesa-dri`, `libllvm15`, `libz3-4` и зависимые), ffmpeg Playwright и musl/wasm-сборки sharp: 963 → 773 MB (arm64), в CI amd64 — api 222.2, workers 927.1, dashboard 64.5 MB (26.12.2026); скриншоты, axe, LCP, WebGL и sharp проверены в образе. README «Image size budgets (REV-305)» |
 | Очистка кэша, без лишних инструментов | Есть (REV-217) | `curl` убран из API (healthcheck на Node), Chromium ставится один раз, apt-списки удаляются в том же слое |
 | Multi-stage | Есть | во всех трёх |
 | Нет секретов в образах | Есть | секреты — только через `env_file` / `.env` (не в git) |
@@ -51,7 +51,7 @@
 | README: запуск | Есть | `npm run setup`, `npm run dev`, `docker:up` |
 | Описание образов, таблица ENV, диаграмма, ресурсы | Есть (REV-219) | раздел «Containers» в README репозитория: диаграмма Mermaid, таблицы образов и контейнеров, таблица всех переменных окружения (тест `deploy/__tests__/container-docs.spec.ts` падает при расхождении с `.env.example`, `.env.production.example` и полным стеком), ресурсы, кэш слоёв, `npm run docker:prune`. Описание каждого контейнера (REV-265): переменные окружения и healthcheck (команда, интервал, start period) в таблице контейнеров, тест сверяет их с compose-файлами и Dockerfile |
 
-Сводная таблица для проверяющего (REV-264): README репозитория, «Criterion traceability (Containers)» в конце раздела Containers, 70 строк — по одной на каждую строку критерия (минимум, максимум, ограничения, оформление), у каждой статус, существующие файлы и команда проверки. Итог 12.12.2026: 65 Done, 5 Partly (лимит размера образа не проверяется автоматически; workers не на Alpine; пароли MongoDB и MinIO полного стека из env; нет правил по портам внутри сети; `minioadmin` по умолчанию в dev-файле), 0 Not done. Тест `deploy/__tests__/container-docs.spec.ts` падает, если пропала строка критерия, путь не существует или у строки нет команды проверки.
+Сводная таблица для проверяющего (REV-264): README репозитория, «Criterion traceability (Containers)» в конце раздела Containers, 70 строк — по одной на каждую строку критерия (минимум, максимум, ограничения, оформление), у каждой статус, существующие файлы и команда проверки. Итог 12.12.2026: 65 Done, 5 Partly (лимит размера образа не проверяется автоматически; workers не на Alpine; пароли MongoDB и MinIO полного стека из env; нет правил по портам внутри сети; `minioadmin` по умолчанию в dev-файле), 0 Not done. Тест `deploy/__tests__/container-docs.spec.ts` падает, если пропала строка критерия, путь не существует или у строки нет команды проверки. С 26.12.2026 (REV-305) лимит размера образа проверяется автоматически (`npm run docker:size`), строка «Image size limits» — Done.
 
 ## 4. Максимальные требования (оценка 10)
 
@@ -88,6 +88,7 @@
 | --- | --- | --- |
 | REV-217 (сделано, PR #138) | `.dockerignore`, non-root, workers < 1 GB, healthcheck workers, закреплённые версии | убирает нарушения минимума (критично) |
 | REV-218 (сделано, PR #139) | один `npm run stack:up`, сети, секреты из `.env`, лимиты | убирает нарушение минимума |
+| REV-305 (сделано, PR #246) | бюджеты размера образов с проверкой в CI, workers без Mesa, ffmpeg и лишних сборок sharp | закрывает «Image size limits» (было «частично») |
 | REV-306 (сделано, PR #245) | явный `stop_grace_period` у всех долгоживущих сервисов, тест и таблица замеров в README | отвечает на вопрос защиты о `docker stop` |
 | REV-304 (сделано, PR #243) | корневой `docker-compose.yml` — вся система, dev-инфраструктура в `docker-compose.dev.yml`; `docker compose up` на чистой машине только с Docker, секреты генерирует `secrets-init` | закрывает A2.1 и A2.2 из ревью Containerization |
 | REV-219 (сделано, PR #140) | README: образы, ENV, диаграмма, ресурсы, метрики | закрывает пункт документации минимума |
