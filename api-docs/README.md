@@ -32,7 +32,7 @@ api-docs/
     └── revamp.http               # requests for VS Code REST Client / JetBrains HTTP Client
 ```
 
-The API at a glance: 73 operations on 67 paths in 16 groups (Health, Documentation, Auth, Organization, Invitations, Leads, Audits, MVP, Outreach, Discovery, Tracking, Owner check, Lots, Purchases, Interests, Admin), 23 of them public, and 83 schemas. Every route registered in `apps/api/src/routes` is in the reference, except `GET /metrics` (outside `/api/v1`, scraped by Prometheus, not part of the public API); a test in Revamp-dev's CI fails on a route without an operation or an operation without a route. The running API serves the same document at `GET /api/v1/openapi.json`.
+The API at a glance: 78 operations on 72 paths in 16 groups (Health, Documentation, Auth, Organization, Invitations, Leads, Audits, MVP, Outreach, Discovery, Tracking, Owner check, Lots, Purchases, Interests, Admin), 23 of them public, and 83 schemas. Every route registered in `apps/api/src/routes` is in the reference, except `GET /metrics` (outside `/api/v1`, scraped by Prometheus, not part of the public API); a test in Revamp-dev's CI fails on a route without an operation or an operation without a route. The running API serves the same document at `GET /api/v1/openapi.json`.
 
 ## Viewing the reference
 
@@ -58,7 +58,7 @@ The API at a glance: 73 operations on 67 paths in 16 groups (Health, Documentati
 
 * **OpenAPI 3.0.3** (not 3.1), because zod 4's `openapi-3.0` target and Redoc fully support it. Revamp-dev's CI validates the generated document against the official OpenAPI 3.0 JSON schema (`@seriousme/openapi-schema-validator`) and checks that no `nullable` schema lacks a `type`.
 * **Redocly CLI** lints the generated document with the `recommended` ruleset (`reference/redocly.yaml`; four rules switched off, each with its reason in the file), bundles and builds the static site. The recommended rules also validate every example against its schema.
-* **Contract test (REV-215).** `apps/api/src/openapi/__tests__/contract.spec.ts` in Revamp-dev runs the real app on an in-memory database with the demo data, calls all 73 operations and checks every response against this document with ajv: the status must be documented, the body must match its schema, and a field the document does not name fails the run. A new operation without a contract call fails CI.
+* **Contract test (REV-215).** `apps/api/src/openapi/__tests__/contract.spec.ts` in Revamp-dev runs the real app on an in-memory database with the demo data, calls all 78 operations and checks every response against this document with ajv: the status must be documented, the body must match its schema, and a field the document does not name fails the run. A new operation without a contract call fails CI.
 * **Mermaid** for diagrams, so they live as text next to the prose and render on GitHub.
 * **Keep a Changelog** + **SemVer** for `CHANGELOG.md` and `info.version`.
 
