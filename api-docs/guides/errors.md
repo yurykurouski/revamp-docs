@@ -115,6 +115,8 @@ Two routes answer differently on purpose: `GET /health` returns its status repor
 | `EMAIL_QUEUE_UNAVAILABLE` | 503 | Approval written, but the send was not queued within 5 s; lead and campaign are back in `NEEDS_APPROVAL`, nothing will be sent | `{ leadId }` |
 | `CONTACT_RIGHT_REQUIRED` | 409 | Approve while the studio holds no active right to contact the lead's business (expired or ended, REV-226) | `{ expiredAt }` when the studio had a right |
 | `SENDER_NOT_CONFIGURED` | 409 | Approve or test send while the studio has no sender; the owner sets it with `PUT /organization/sender` | — |
+| `MARKETING_CONSENT_REQUIRED` | 409 | Approve a lead in Poland without the business owner's prior consent (REV-298); a confirmation by the operator does not replace it | `{ country }` |
+| `LEGAL_PERSON_CONFIRMATION_REQUIRED` | 409 | Approve a lead in Lithuania without `recipientIsLegalPerson: true`: the operator confirms that the business is a company, not a sole trader (REV-298) | `{ country }` |
 | `OUTBOX_NOT_FOUND` | 404 | `GET /outreach/{id}/outbox` for a lead with no recorded email | — |
 | `EMAIL_TEST_TIMEOUT` | 504 | The workers did not answer the test send within 30 s | — |
 | `EMAIL_SEND_FAILED` | 502 | The workers could not render the simulated test message | — |
@@ -176,6 +178,7 @@ Every `/admin/*` route answers `403 FORBIDDEN` to a user who is not a platform a
 | `LOT_ALREADY_LIVE` | 409 | `POST /admin/lots`: the business already has a `DRAFT`, `OPEN` or `RESERVED` lot |
 | `LOT_NOT_FOUND` | 404 | No lot with this id |
 | `LOT_TRANSITION_NOT_ALLOWED` | 409 | The lot's status does not allow the change (`open` needs `DRAFT`; `SOLD` and `WITHDRAWN` are final) |
+| `PRIVACY_ERASE_BLOCKED` | 409 | `POST /admin/privacy/erase`: some accounts cannot be erased yet; nothing was changed. `details.blockers` lists each `userId` with its `reason`: `sole_owner_with_members`, `live_reservations` or `self` (REV-295) |
 
 ### Public owner check (REV-254 to REV-259)
 
