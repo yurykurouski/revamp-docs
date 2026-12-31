@@ -411,6 +411,7 @@ graph TD
 * **Требование 3.5.1.4 (REV-63):** Все ошибки API возвращаются в одном формате `{ success: false, error: { code, message, details? } }`. Маршруты и сервисы бросают `AppError(statusCode, code, message, details?)`, JSON ошибки формирует только глобальный `errorHandler`. Коды (`API_ERROR_CODES` в `@revamp/shared-types`; полная таблица с HTTP-статусами — blueprint.md §5):
   - общие: `VALIDATION_ERROR` (400, ошибки Zod в `details.issues`), `INVALID_ID` (400), `INVALID_JSON` (400), `PAYLOAD_TOO_LARGE` (413), `DUPLICATE` (409), `NOT_FOUND` (404, неизвестный маршрут), `INTERNAL` (500, текст скрыт в production);
   - лиды и аудиты: `INVALID_URL`, `LEAD_NOT_FOUND`, `LEAD_NOT_AUDITABLE`, `AUDIT_NOT_FOUND`, `AUDIT_QUEUE_UNAVAILABLE`;
+  - очередь (Redis) недоступна: `QUEUE_UNAVAILABLE` (генерация и правка MVP, тестовое письмо, поиск; REV-317);
   - MVP: `LLM_PROVIDER_NOT_ALLOWED`, `NO_COMPLETED_AUDIT`, `MVP_GENERATION_NOT_ALLOWED`, `MVP_ALREADY_GENERATED`, `MVP_NOT_FOUND`, `MVP_EDIT_NOT_ALLOWED`, `MVP_EDIT_FAILED`, `MVP_EDIT_TIMEOUT`, `MVP_PREVIOUS_GENERATOR`, `MVP_VERSION_NOT_FOUND`, `MVP_VERSION_UNUSABLE`, `PREVIEW_NOT_FOUND`; код сбоя воркера в `Lead.generationFailure` — `MVP_PAGE_UNAVAILABLE` (REV-137);
   - аутрич: `LEAD_NOT_AWAITING_APPROVAL`, `LEAD_NOT_REJECTABLE`, `NO_CONTACT_EMAIL`, `EMAIL_QUEUE_UNAVAILABLE`, `SENDER_NOT_CONFIGURED`, `OUTBOX_NOT_FOUND`, `EMAIL_TEST_TIMEOUT`, `EMAIL_SEND_FAILED`;
   - поиск бизнесов: `DISCOVERY_JOB_NOT_FOUND`, `DISCOVERY_JOB_NOT_COMPLETED`, `GEOCODING_UNAVAILABLE`, `PLACE_NOT_FOUND`;
