@@ -361,8 +361,10 @@ sequenceDiagram
     MailWorker->>Lead: Доставка персонализированного письма (HTML + PlainText)
     Lead->>MailWorker: Открытие письма (Срабатывает Tracking Pixel)
     MailWorker->>Dashboard: Статус: Email Opened
-    Lead->>PreviewEngine: Клик по ссылке на MVP-демо
-    PreviewEngine->>Tracking: POST /api/v1/track/event (click, dwell_time)
+    Lead->>Tracking: Клик по ссылке в письме: GET /api/v1/track/click/{token} (лид → CLICKED)
+    Tracking-->>Lead: 302 на MVP-демо с ?token=…
+    Lead->>PreviewEngine: Открытие MVP-демо
+    PreviewEngine->>Tracking: POST /api/v1/track/mvp-event (pageview, dwell_time, cta_click)
     Tracking->>Dashboard: Push-нотификация: "Лид изучает интерактивное демо (45 сек)!"
 ```
 
