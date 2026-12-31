@@ -1151,7 +1151,8 @@ paths:
 
         Generates once from `AUDITED`; a lead that already has an MVP needs `forceRegenerate: true`. Generation is
         refused while one runs and once outreach is scheduled or sent. The lead moves to `GENERATING` only if it is still
-        in the status that was checked, so two requests cannot both start.
+        in the status that was checked, so two requests cannot both start. When the generation cannot be queued
+        (`503`), the lead goes back to its earlier status.
 
         A lead whose audit classed the site `COMPLEX` gets the code-built SEO and web-standards offer instead of a page
         (REV-124); `forceRedesign: true` (with `forceRegenerate`) asks for the model's redesign anyway.
@@ -1239,6 +1240,8 @@ paths:
                   message: This lead already has an MVP. Set forceRegenerate to replace it.
                   details:
                     status: NEEDS_APPROVAL
+        '503':
+          $ref: '#/components/responses/QueueUnavailable'
   /mvp/{id}:
     get:
       tags:
@@ -1338,6 +1341,8 @@ paths:
           $ref: '#/components/responses/MvpNotChangeable'
         '502':
           $ref: '#/components/responses/MvpEditFailed'
+        '503':
+          $ref: '#/components/responses/QueueUnavailable'
         '504':
           $ref: '#/components/responses/MvpEditTimeout'
   /mvp/{id}/tokens:
@@ -1383,6 +1388,8 @@ paths:
           $ref: '#/components/responses/MvpNotChangeable'
         '502':
           $ref: '#/components/responses/MvpEditFailed'
+        '503':
+          $ref: '#/components/responses/QueueUnavailable'
         '504':
           $ref: '#/components/responses/MvpEditTimeout'
   /mvp/{id}/versions/{n}/restore:
@@ -1427,6 +1434,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '502':
           $ref: '#/components/responses/MvpEditFailed'
+        '503':
+          $ref: '#/components/responses/QueueUnavailable'
         '504':
           $ref: '#/components/responses/MvpEditTimeout'
   /outreach/pending:
@@ -1911,6 +1920,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/QueueUnavailable'
         '504':
           description: '`EMAIL_TEST_TIMEOUT`: the workers did not answer within 30 s (the waiting job is removed)'
           content:
@@ -2081,6 +2092,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/QueueUnavailable'
   /discovery/reverse-geocode:
     get:
       tags:
@@ -2177,6 +2190,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/DiscoveryJobNotFound'
+        '503':
+          $ref: '#/components/responses/QueueUnavailable'
   /discovery/{jobId}/import:
     post:
       tags:
@@ -2242,6 +2257,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/QueueUnavailable'
   /track/open/{token}.gif:
     get:
       tags:
@@ -2791,7 +2808,7 @@ paths:
       summary: Retry a failed prototype
       description: |-
         Public (REV-256). The view token is the credential; there is no body. Uses the per-IP limit (`public-check-ip`,
-        shared with the other check calls). Only a `FAILED` preview is retried, never one that failed on `demo_data`,
+        shared with the other check calls). Only a `FAILED` preview is retried, never one that failed on `demo_data` or `offer_invalid`,
         and at most `OWNER_PREVIEW_MAX_ATTEMPTS` (3) generations are made for one request. A second call while the preview
         is `QUEUED` is also a `409`.
       security: []
@@ -5067,6 +5084,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    QueueUnavailable:
+      description: '`QUEUE_UNAVAILABLE`: the queue (Redis) is down or did not answer within 5 s; `message` says whether the change may still be published'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     InvitationNotFound:
       description: '`INVITATION_NOT_FOUND`'
       content:
@@ -5209,6 +5232,7 @@ components:
         - AUDIT_NOT_FOUND
         - AUDIT_QUEUE_UNAVAILABLE
         - EMAIL_QUEUE_UNAVAILABLE
+        - QUEUE_UNAVAILABLE
         - LLM_PROVIDER_NOT_ALLOWED
         - NO_COMPLETED_AUDIT
         - MVP_GENERATION_NOT_ALLOWED
@@ -7355,6 +7379,82 @@ components:
           type: boolean
         message:
           type: string
+        offer:
+          type: object
+          properties:
+            reasons:
+              type: array
+              items:
+                type: string
+            standards:
+              type: object
+              properties:
+                checks:
+                  type: object
+                  properties:
+                    https:
+                      type: boolean
+                    viewport:
+                      type: boolean
+                    title:
+                      type: boolean
+                    metaDescription:
+                      type: boolean
+                    singleH1:
+                      type: boolean
+                    favicon:
+                      type: boolean
+                    structuredData:
+                      type: boolean
+                    openGraph:
+                      type: boolean
+                  description: The audit's standards checks, as read; a check an old audit lacks is absent
+                failed:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - https
+                      - viewport
+                      - title
+                      - metaDescription
+                      - singleH1
+                      - favicon
+                      - structuredData
+                      - openGraph
+                fixes:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      check:
+                        type: string
+                        enum:
+                          - https
+                          - viewport
+                          - title
+                          - metaDescription
+                          - singleH1
+                          - favicon
+                          - structuredData
+                          - openGraph
+                      snippet:
+                        type: string
+                        description: '`<head>` markup built by code from verified data; absent means advice only'
+                    required:
+                      - check
+                scoreBefore:
+                  type: number
+                scoreAfter:
+                  type: number
+              required:
+                - checks
+                - failed
+                - fixes
+          required:
+            - reasons
+            - standards
+          description: 'Only while `READY` on a complex site (REV-302): the SEO and web-standards offer instead of a prototype; `url` is then absent'
       required:
         - status
         - attempts

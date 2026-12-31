@@ -85,6 +85,7 @@ Two routes answer differently on purpose: `GET /health` returns its status repor
 | `LEAD_NOT_AUDITABLE` | 409 | Audit requested for a lead not in `QUEUED`/`AUDIT_FAILED`, or it changed meanwhile | `{ status }` |
 | `AUDIT_NOT_FOUND` | 404 | No audit the studio may read | — |
 | `AUDIT_QUEUE_UNAVAILABLE` | 503 | The lead was saved but the audit job was not queued within 5 s; the lead is now `AUDIT_FAILED` | `{ leadId }`: retry with `POST /audits/trigger` |
+| `QUEUE_UNAVAILABLE` | 503 | The queue (Redis) is down or did not answer within 5 s: MVP generation and page changes, test email, business search. `message` says when a page change may still be published; a generation returns the lead to its earlier status | Generation: `{ leadId }`. Try again in a moment |
 
 ### MVP
 
